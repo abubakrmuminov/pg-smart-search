@@ -1,0 +1,20 @@
+# Use official Node.js image (Linux-based)
+FROM node:20-slim
+
+WORKDIR /app
+
+# Copy package and config files
+COPY package*.json tsconfig.json ./
+
+# Install dependencies (skip build scripts until src is copied)
+RUN npm install --ignore-scripts
+
+# Copy source code and scripts
+COPY . .
+
+# Build the project explicitly
+RUN npm run build
+
+# Run the benchmark
+# Use --build-arg to force cache invalidation if needed
+CMD ["npm", "run", "bench"]

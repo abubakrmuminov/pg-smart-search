@@ -116,6 +116,7 @@ export class TrigramSearchEngine {
             ? config.maxLimit
             : 1000;
         this.config.tier = config.tier || SearchTier.STANDARD;
+        this.config.defaultTTL = config.defaultTTL || 60;
     }
 
     /**
@@ -146,6 +147,7 @@ export class TrigramSearchEngine {
 
         // --- Cache Check (#17: in-flight deduplication via early return) ---
         const cacheKey = this.generateCacheKey(normalized, { ...options, page, limit });
+
         if (this.config.cacheProvider) {
             try {
                 const cached = await this.config.cacheProvider.get<SearchResult<T>>(cacheKey);
