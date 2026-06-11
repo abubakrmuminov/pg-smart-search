@@ -22,7 +22,7 @@ export class AdvancedStrategy {
     async search<T>(normalized: string, options: SearchOptions): Promise<SearchResult<T>> {
         const { page = 1, limit = 20, filters = {} } = options;
         const threshold = ThresholdCalculator.calculate(normalized);
-        const skip = (page - 1) * limit;
+        const skip = options.cursor ? 0 : (page - 1) * limit;
 
         try {
             return await this.adapter.transaction(async (tx) => {
@@ -52,6 +52,13 @@ export class AdvancedStrategy {
                     paramIdx++;
                 }
 
+                const idCol = SqlSanitizer.quoteIdentifier(this.config.idColumn || 'id', 'idColumn');
+                if (options.cursor) {
+                    filterClauses.push(`${idCol} > $${paramIdx}`);
+                    params.push(options.cursor);
+                    paramIdx++;
+                }
+
                 const where = filterClauses.length > 0 ? `AND ${filterClauses.join(' AND ')}` : '';
 
                 // $1 = query — parameterized (#4)
@@ -70,6 +77,10 @@ export class AdvancedStrategy {
 
                 const table = SqlSanitizer.quoteIdentifier(this.config.tableName, 'tableName');
 
+                // Optimize: Only count total rows on the first page or if explicitly requested (#1M)
+                const shouldCount = options.skipTotalCount === false || (options.skipTotalCount === undefined && page === 1);
+                const totalCountExpr = shouldCount ? 'COUNT(*) OVER() as total_count' : '0 as total_count';
+
                 const sql = `
                     WITH search_results AS (
                         SELECT *, 
@@ -77,7 +88,7 @@ export class AdvancedStrategy {
                         FROM ${table}
                         WHERE (${filterClause}) ${where}
                     )
-                    SELECT *, COUNT(*) OVER() as total_count
+                    SELECT *, ${totalCountExpr}
                     FROM search_results
                     ORDER BY relevance DESC
                     LIMIT ${limit} OFFSET ${skip}

@@ -60,9 +60,13 @@ export class LiteStrategy {
 
             const where = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
             const table = SqlSanitizer.quoteIdentifier(this.config.tableName, 'tableName');
+            
+            // Optimize: Only count total rows on the first page or if explicitly requested (#1M)
+            const shouldCount = options.skipTotalCount === false || (options.skipTotalCount === undefined && page === 1);
+            const totalCountExpr = shouldCount ? 'COUNT(*) OVER() as total_count' : '0 as total_count';
 
             const sql = `
-                SELECT *, COUNT(*) OVER() as total_count 
+                SELECT *, ${totalCountExpr} 
                 FROM ${table}
                 ${where}
                 ORDER BY ${idCol} ASC

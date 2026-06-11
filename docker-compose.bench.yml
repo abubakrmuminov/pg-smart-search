@@ -1,0 +1,68 @@
+version: '3.9'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: pg-bench-db
+    shm_size: '2gb'
+    environment:
+      POSTGRES_USER: bench
+      POSTGRES_PASSWORD: bench
+      POSTGRES_DB: bench
+    command: [
+      "postgres", 
+      "-c", "log_statement=none",
+      "-c", "maintenance_work_mem=512MB",
+      "-c", "shared_buffers=512MB",
+      "-c", "work_mem=64MB",
+      "-c", "max_wal_size=2GB",
+      "-c", "checkpoint_timeout=15min"
+    ]
+    ports:
+      - "5433:5432"
+    volumes:
+      - ./data:/var/lib/postgresql/import
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bench -d bench"]
+      interval: 3s
+      timeout: 5s
+      retries: 10
+
+  bench:
+    build:
+      context: .
+      dockerfile: Dockerfile.bench-real
+    container_name: pg-bench-runner
+    volumes:
+      - .:/app
+      - ./data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PG_HOST: postgres
+      PG_PORT: 5432
+      PG_USER: bench
+      PG_PASSWORD: bench
+      PG_DATABASE: bench
+      ROWS: "1000000"
+    command: sh -c "${CMD:-npm run db:seed && npm run bench:real}"
+
+  bench-scalability:
+    build:
+      context: .
+      dockerfile: Dockerfile.bench-real
+    container_name: pg-bench-scalability
+    volumes:
+      - .:/app
+      - ./data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PG_HOST: postgres
+      PG_PORT: 5432
+      PG_USER: bench
+      PG_PASSWORD: bench
+      PG_DATABASE: bench
+    command: sh -c "node generate_data.js && npm run bench:scalability"

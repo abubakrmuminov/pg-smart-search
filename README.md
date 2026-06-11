@@ -21,11 +21,11 @@ A high-performance Search SDK for PostgreSQL that provides speed and relevance c
 
 ## 🚀 Performance (Elite Tier)
 
-| Metric                       | Result (Turbo + Parallel) |
-| :--------------------------- | :------------------------ |
-| **Average Latency (Hit)**    | **~10.9ms**               |
-| **p99 Latency (Worst Case)** | **~62.1ms**               |
-| **Throughput**               | **~90 req/sec**           |
+| Metric                      | 100k Rows    | 1M Rows      |
+| :-------------------------- | :----------- | :----------- |
+| **Cold Latency (No Cache)** | **~7.08ms**  | **~39.33ms** |
+| **Hot Latency (Cached)**    | **~2.62ms**  | **~6.27ms**  |
+| **Algorithmic Scaling**     | **O(log N)** | **O(log N)** |
 
 \*measured on laptop, dedicated server results will vary
 

@@ -22,7 +22,12 @@
     "test:e2e": "./scripts/test-e2e.sh",
     "example": "ts-node examples/basic-usage.ts",
     "init": "ts-node src/cli/init.ts",
-    "bench": "ts-node src/cli/bench.ts"
+    "bench": "ts-node src/cli/bench.ts",
+    "bench:real": "ts-node src/cli/bench-real.ts",
+    "bench:scalability": "ts-node src/cli/bench-scalability.ts",
+    "db:seed": "ts-node src/cli/seed.ts",
+    "bench:compose": "docker compose -f docker-compose.bench.yml up --build --abort-on-container-exit --attach bench",
+    "bench:compose:scalability": "docker compose -f docker-compose.bench.yml up bench-scalability --build --abort-on-container-exit --attach bench-scalability"
   },
   "keywords": [
     "postgres",
@@ -56,6 +61,7 @@
     "@types/jest": "^29.5.0",
     "@types/node": "^20.19.33",
     "@types/pg": "^8.6.6",
+    "cross-env": "^10.1.0",
     "jest": "^29.5.0",
     "ts-jest": "^29.1.0",
     "ts-node": "^10.9.1",
