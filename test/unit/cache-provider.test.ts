@@ -4,7 +4,7 @@ describe('MemoryCacheProvider', () => {
     let cache: MemoryCacheProvider;
 
     beforeEach(() => {
-        cache = new MemoryCacheProvider();
+        cache = new MemoryCacheProvider({ sweepIntervalMs: 0 }); // disable sweep in tests
     });
 
     it('returns null for missing keys', async () => {
@@ -36,6 +36,19 @@ describe('MemoryCacheProvider', () => {
         await cache.clear();
         expect(await cache.get('a')).toBeNull();
         expect(await cache.get('b')).toBeNull();
+    });
+
+    it('evicts oldest entry when maxEntries is reached (LRU)', async () => {
+        const lruCache = new MemoryCacheProvider({ sweepIntervalMs: 0, maxEntries: 2 });
+        await lruCache.set('oldest', 1);
+        await lruCache.set('second', 2);
+        
+        // This should evict 'oldest'
+        await lruCache.set('newest', 3);
+        
+        expect(await lruCache.get('oldest')).toBeNull();
+        expect(await lruCache.get('second')).toBeDefined();
+        expect(await lruCache.get('newest')).toBeDefined();
     });
 });
 

@@ -46,7 +46,15 @@ export class PgAdapter implements DatabaseAdapter {
         }
 
         const client = await this.pool.connect();
-        const pid = (client as any).processID;
+        
+        // v1.4.1: Safer PID retrieval via SQL instead of internal property access
+        let pid: number | undefined;
+        try {
+            const pidResult = await client.query('SELECT pg_backend_pid() AS pid');
+            pid = pidResult.rows[0].pid;
+        } catch (err) {
+            // Fallback: cancellation won't work but query continues
+        }
         
         try {
             const abortHandler = async () => {
@@ -90,9 +98,13 @@ export class PgAdapter implements DatabaseAdapter {
         options?: { signal?: AbortSignal },
     ): Promise<T> {
         const client = await this.pool.connect();
+        if (options?.signal?.aborted) {
+            client.release();
+            throw new Error('AbortError');
+        }
         try {
             await client.query('BEGIN');
-            const txAdapter = new PgClientAdapter(client);
+            const txAdapter = new PgClientAdapter(client, this.cancelPool);
             const result = await callback(txAdapter);
             await client.query('COMMIT');
             return result;
@@ -114,15 +126,62 @@ export class PgAdapter implements DatabaseAdapter {
 
 /** Internal adapter wrapping a single pool client for transaction use */
 class PgClientAdapter implements DatabaseAdapter {
-    constructor(private client: PoolClient) {}
+    constructor(
+        private client: PoolClient,
+        private cancelPool: Pool,
+    ) {}
 
-    async query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]> {
-        const result = await this.client.query(sql, params as any[]);
-        return result.rows as T[];
+    async query<T = Record<string, unknown>>(
+        sql: string,
+        params?: unknown[],
+        options?: { signal?: AbortSignal },
+    ): Promise<T[]> {
+        if (options?.signal?.aborted) {
+            throw new Error('AbortError');
+        }
+
+        // v1.4.1: Safer PID retrieval via SQL instead of internal property access
+        let pid: number | undefined;
+        try {
+            const pidResult = await this.client.query('SELECT pg_backend_pid() AS pid');
+            pid = pidResult.rows[0].pid;
+        } catch (err) {
+            // Ignore PID retrieval errors
+        }
+
+        const abortHandler = async () => {
+            if (pid) {
+                const canceller = await this.cancelPool.connect();
+                try {
+                    await canceller.query('SELECT pg_cancel_backend($1)', [pid]);
+                } catch (_) {
+                    // Ignore cancellation errors
+                } finally {
+                    canceller.release();
+                }
+            }
+        };
+
+        if (options?.signal) {
+            options.signal.addEventListener('abort', abortHandler, { once: true });
+        }
+
+        try {
+            const result = await this.client.query(sql, params as any[]);
+            return result.rows as T[];
+        } finally {
+            if (options?.signal) {
+                options.signal.removeEventListener('abort', abortHandler);
+            }
+        }
     }
 
-    async execute(sql: string, params?: unknown[]): Promise<void> {
-        await this.client.query(sql, params as any[]);
+    async execute(
+        sql: string,
+        params?: unknown[],
+        options?: { signal?: AbortSignal },
+    ): Promise<void> {
+        await this.query(sql, params, options);
     }
 
     async transaction<T>(callback: (adapter: DatabaseAdapter) => Promise<T>): Promise<T> {

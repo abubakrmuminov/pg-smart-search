@@ -37,13 +37,14 @@ export class GeminiProvider implements VectorProvider {
      */
     async generateEmbedding(text: string): Promise<number[]> {
         return withApiReliability(async (signal) => {
-            const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.model}:embedContent?key=${this.apiKey}`;
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.model}:embedContent`;
 
             const response = await fetch(url, {
                 method: 'POST',
                 headers: { 
                     'Content-Type': 'application/json',
-                    'X-SDK-Version': '1.2.1'
+                    'x-goog-api-key': this.apiKey,
+                    'X-SDK-Version': '1.4.0'
                 },
                 body: JSON.stringify({ content: { parts: [{ text }] } }),
                 signal,

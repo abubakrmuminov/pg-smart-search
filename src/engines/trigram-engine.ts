@@ -9,6 +9,7 @@ import { FTSStrategy } from '../strategies/fts-strategy';
 import { VectorProvider } from '../providers/vector-provider';
 import { CacheProvider } from '../providers/cache-provider';
 import { MetricsCollector } from '../core/metrics-collector';
+import { mapRowsToResult, buildFilterClauses, totalCountExpr } from '../core/result-mapper';
 
 export { SqlInjectionError };
 
@@ -84,6 +85,10 @@ const MAX_ROWS = 10_000;
 export class TrigramSearchEngine {
     private inFlightRequests = new Map<string, Promise<SearchResult<any>>>();
     public readonly metrics = new MetricsCollector();
+    private readonly liteStrategy: LiteStrategy;
+    private readonly advancedStrategy: AdvancedStrategy;
+    private readonly vectorStrategy: VectorStrategy;
+    private readonly ftsStrategy: FTSStrategy;
 
     constructor(
         private adapter: DatabaseAdapter,
@@ -119,6 +124,11 @@ export class TrigramSearchEngine {
             : 1000;
         this.config.tier = config.tier || SearchTier.STANDARD;
         this.config.defaultTTL = config.defaultTTL || 3600; // Increased from 60 to 3600 for performance (#1M)
+
+        this.liteStrategy = new LiteStrategy(this.adapter, this.config);
+        this.advancedStrategy = new AdvancedStrategy(this.adapter, this.config);
+        this.vectorStrategy = new VectorStrategy(this.adapter, this.config);
+        this.ftsStrategy = new FTSStrategy(this.adapter, this.config);
     }
 
     /**
@@ -176,13 +186,13 @@ export class TrigramSearchEngine {
                     // Tier-based routing
                     if (this.config.tier === SearchTier.LITE) {
                         strategyUsed = 'LITE';
-                        results = await new LiteStrategy(this.adapter, this.config).search<T>(normalized, { ...options, page, limit });
+                        results = await this.liteStrategy.search<T>(normalized, { ...options, page, limit });
                     } else if (this.config.tier === SearchTier.ADVANCED) {
                         strategyUsed = 'ADVANCED';
-                        results = await new AdvancedStrategy(this.adapter, this.config).search<T>(normalized, { ...options, page, limit });
+                        results = await this.advancedStrategy.search<T>(normalized, { ...options, page, limit });
                     } else if (this.config.tier === SearchTier.VECTOR) {
                         strategyUsed = 'VECTOR';
-                        results = await new VectorStrategy(this.adapter, this.config).search<T>(normalized, { ...options, page, limit });
+                        results = await this.vectorStrategy.search<T>(normalized, { ...options, page, limit });
                     } else {
                         // --- Hybrid Parallel Fast-Track Logic (Zombie Prevention) ---
                         strategyUsed = 'STANDARD+FTS';
@@ -256,7 +266,7 @@ export class TrigramSearchEngine {
         const signal = options.abortSignal || internalController.signal;
 
         // Start both in parallel
-        const ftsPromise = new FTSStrategy(this.adapter, this.config)
+        const ftsPromise = this.ftsStrategy
             .search<T>(normalized, { ...options, abortSignal: signal });
         const standardPromise = this.standardSearch<T>(normalized, { ...options, abortSignal: signal });
 
@@ -340,7 +350,7 @@ export class TrigramSearchEngine {
 
         // Build filter params
         const { clauses: filterClauses, params: filterParams, nextIdx } =
-            this.buildFilters(filters, paramIdx);
+            buildFilterClauses(filters, paramIdx);
         params.push(...filterParams);
         paramIdx = nextIdx;
 
@@ -361,8 +371,7 @@ export class TrigramSearchEngine {
         const idCol = SqlSanitizer.quoteIdentifier(this.config.idColumn || 'id', 'idColumn');
         
         // Optimize: Only count total rows on the first page or if explicitly requested (#1M)
-        const shouldCount = options.skipTotalCount === false || (options.skipTotalCount === undefined && page === 1);
-        const totalCountExpr = shouldCount ? 'COUNT(*) OVER() as total_count' : '0 as total_count';
+        const countExpr = totalCountExpr(options.skipTotalCount, page);
 
         if (options.cursor) {
             whereClauses.push(`${idCol} > $${paramIdx}`);
@@ -373,7 +382,7 @@ export class TrigramSearchEngine {
         const where = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
 
         const sql = `
-            SELECT *, ${totalCountExpr}
+            SELECT *, ${countExpr}
             FROM ${table}
             ${where}
             ORDER BY ${idCol} ASC
@@ -383,7 +392,7 @@ export class TrigramSearchEngine {
         const startDb = Date.now();
         const rows = await this.adapter.query<Record<string, unknown>>(sql, params as unknown[], { signal: options.abortSignal });
         this.metrics.recordDbLatency(Date.now() - startDb);
-        return this.mapRowsToResult<T>(rows, page, limit);
+        return mapRowsToResult<T>(rows, page, limit);
     }
 
     /**
@@ -395,13 +404,13 @@ export class TrigramSearchEngine {
         const skip = options.cursor ? 0 : (page - 1) * limit;
 
         return this.adapter.transaction(async (tx) => {
-            await tx.execute(`SET pg_trgm.word_similarity_threshold = ${threshold};`, [], { signal: options.abortSignal });
+            await tx.execute(`SET LOCAL pg_trgm.word_similarity_threshold = ${threshold};`, [], { signal: options.abortSignal });
 
             const params: unknown[] = [query];
             let paramIdx = 2;
 
             const { clauses: filterClauses, params: filterParams, nextIdx } =
-                this.buildFilters(filters, paramIdx);
+                buildFilterClauses(filters, paramIdx);
             params.push(...filterParams);
             paramIdx = nextIdx;
 
@@ -437,8 +446,7 @@ export class TrigramSearchEngine {
             const table = SqlSanitizer.quoteIdentifier(this.config.tableName, 'tableName');
             
             // Optimize: Only count total rows on the first page or if explicitly requested (#1M)
-            const shouldCount = options.skipTotalCount === false || (options.skipTotalCount === undefined && page === 1);
-            const totalCountExpr = shouldCount ? 'COUNT(*) OVER() as total_count' : '0 as total_count';
+            const countExpr = totalCountExpr(options.skipTotalCount, page);
 
             // Using distance operator <-> for GiST KNN ordering.
             // Since LEAST is not index-backed for multiple conditions natively,
@@ -451,7 +459,7 @@ export class TrigramSearchEngine {
             const sql = `
                 SELECT *, 
                        ${maxSimScore} as relevance,
-                       ${totalCountExpr}
+                       ${countExpr}
                 FROM ${table}
                 WHERE (${filterClause}) ${where}
                 ORDER BY ${distanceOrder}
@@ -459,70 +467,22 @@ export class TrigramSearchEngine {
             `;
 
             const rows = await tx.query<Record<string, unknown>>(sql, params as unknown[], { signal: options.abortSignal });
-            return this.mapRowsToResult<T>(rows, page, limit);
+            return mapRowsToResult<T>(rows, page, limit);
         }, { signal: options.abortSignal });
     }
 
-    /**
-     * Builds parameterized WHERE clauses from a filters object.
-     * Validates all column name keys against the SQL identifier whitelist.
-     *
-     * @param filters - Key-value pairs where keys are column names
-     * @param startIdx - The starting $N parameter index
-     */
-    private buildFilters(
-        filters: Record<string, unknown>,
-        startIdx: number,
-    ): { clauses: string[]; params: unknown[]; nextIdx: number } {
-        const clauses: string[] = [];
-        const params: unknown[] = [];
-        let idx = startIdx;
-
-        for (const [key, val] of Object.entries(filters)) {
-            // We only skip undefined/null now. Empty string "" is a valid filter value in v1.3.0
-            if (val === undefined || val === null) continue;
-
-            // Validate the column name to prevent injection via filter key (#19)
-            SqlSanitizer.validateIdentifier(key, `filter key "${key}"`);
-
-            const quoted = SqlSanitizer.quoteIdentifier(key);
-            clauses.push(`${quoted} = $${idx}`);
-
-            // Type-safe coercion (#20): preserve booleans and numbers
-            if (typeof val === 'boolean' || typeof val === 'number') {
-                params.push(val);
-            } else {
-                params.push(String(val));
-            }
-
-            idx++;
-        }
-
-        return { clauses, params, nextIdx: idx };
-    }
 
     private generateCacheKey(query: string, options: SearchOptions): string {
         const { language = 'en', page = 1, limit = this.config.defaultLimit!, filters = {} } = options;
-        const filterStr = JSON.stringify(filters);
+        const filterStr = JSON.stringify(
+            Object.keys(filters).sort().reduce((acc, k) => {
+                acc[k] = (filters as Record<string, unknown>)[k];
+                return acc;
+            }, {} as Record<string, unknown>)
+        );
         return `ss:${this.config.tableName}:${query}:${language}:${page}:${limit}:${filterStr}`;
     }
 
-    private mapRowsToResult<T>(rows: Record<string, unknown>[], page: number, limit: number): SearchResult<T> {
-        const total = rows.length > 0 ? Number(rows[0].total_count) : 0;
-        const totalPages = Math.ceil(total / limit);
-
-        return {
-            data: rows as unknown as T[],
-            pagination: {
-                page,
-                limit,
-                total,
-                totalPages,
-                hasNext: page < totalPages,
-                hasPrev: page > 1,
-            }
-        };
-    }
 
     private emptyResult(page: number, limit: number): SearchResult<never> {
         return {

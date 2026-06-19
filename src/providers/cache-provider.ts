@@ -3,6 +3,7 @@ export interface RedisClient {
     get(key: string): Promise<string | null>;
     set(key: string, value: string, expiryMode: 'EX', time: number): Promise<unknown>;
     del(...keys: string[]): Promise<unknown>;
+    unlink?(...keys: string[]): Promise<unknown>;
     scan(cursor: string, matchOption: 'MATCH', pattern: string, countOption: 'COUNT', count: number): Promise<[string, string[]]>;
 }
 
@@ -20,6 +21,26 @@ export interface CacheProvider {
  */
 export class MemoryCacheProvider implements CacheProvider {
     private cache = new Map<string, { value: unknown; expires: number }>();
+    private sweepTimer: ReturnType<typeof setInterval> | null = null;
+    private readonly maxEntries: number;
+
+    constructor(options?: { sweepIntervalMs?: number; maxEntries?: number }) {
+        const sweepIntervalMs = options?.sweepIntervalMs ?? 60_000;
+        this.maxEntries = options?.maxEntries ?? 10_000; // Default limit to prevent OOM
+
+        if (sweepIntervalMs > 0) {
+            this.sweepTimer = setInterval(() => {
+                const now = Date.now();
+                for (const [key, item] of this.cache) {
+                    if (now > item.expires) this.cache.delete(key);
+                }
+            }, sweepIntervalMs);
+            // Allow the process to exit without waiting for the timer
+            if (this.sweepTimer && typeof this.sweepTimer === 'object' && 'unref' in this.sweepTimer) {
+                this.sweepTimer.unref();
+            }
+        }
+    }
 
     async get<T>(key: string): Promise<T | null> {
         const item = this.cache.get(key);
@@ -28,10 +49,21 @@ export class MemoryCacheProvider implements CacheProvider {
             this.cache.delete(key);
             return null;
         }
+        
+        // Refresh entry position for basic LRU behavior in Map
+        this.cache.delete(key);
+        this.cache.set(key, item);
+        
         return item.value as T;
     }
 
     async set<T>(key: string, value: T, ttlSeconds = 60): Promise<void> {
+        // Basic LRU: if at capacity, remove the oldest entry (first in Map)
+        if (this.cache.size >= this.maxEntries && !this.cache.has(key)) {
+            const firstKey = this.cache.keys().next().value;
+            if (firstKey !== undefined) this.cache.delete(firstKey);
+        }
+
         this.cache.set(key, {
             value,
             expires: Date.now() + ttlSeconds * 1000,
@@ -44,6 +76,14 @@ export class MemoryCacheProvider implements CacheProvider {
 
     async clear(): Promise<void> {
         this.cache.clear();
+    }
+
+    /** Stop the background sweep timer (call when shutting down) */
+    destroy(): void {
+        if (this.sweepTimer) {
+            clearInterval(this.sweepTimer);
+            this.sweepTimer = null;
+        }
     }
 }
 
@@ -82,7 +122,12 @@ export class RedisCacheProvider implements CacheProvider {
             const [nextCursor, keys] = await this.redis.scan(cursor, 'MATCH', `${CACHE_PREFIX}*`, 'COUNT', 100);
             cursor = nextCursor;
             if (keys.length > 0) {
-                await this.redis.del(...keys);
+                // UNLINK is non-blocking (async key removal); fall back to DEL
+                if (this.redis.unlink) {
+                    await this.redis.unlink(...keys);
+                } else {
+                    await this.redis.del(...keys);
+                }
             }
         } while (cursor !== '0');
     }

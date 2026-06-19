@@ -2,6 +2,7 @@ import { DatabaseAdapter, SearchResult } from '../adapters/base-adapter';
 import { SearchOptions, TrigramEngineConfig } from '../engines/trigram-engine';
 import { ThresholdCalculator } from '../core/threshold-calculator';
 import { SqlSanitizer } from '../core/sql-sanitizer';
+import { mapRowsToResult, buildFilterClauses, totalCountExpr } from '../core/result-mapper';
 
 /**
  * AdvancedStrategy — High-performance similarity search using pg_trgm word_similarity.
@@ -28,7 +29,7 @@ export class AdvancedStrategy {
             return await this.adapter.transaction(async (tx) => {
                 // Dynamic threshold is a computed number — safe to embed
                 await tx.execute(
-                    `SET pg_trgm.word_similarity_threshold = ${threshold};`,
+                    `SET LOCAL pg_trgm.word_similarity_threshold = ${threshold};`,
                     [],
                     { signal: options.abortSignal },
                 );
@@ -36,15 +37,10 @@ export class AdvancedStrategy {
                 const params: unknown[] = [normalized];
                 let paramIdx = 2;
 
-                // Build filter clauses
-                const filterClauses: string[] = [];
-                for (const [key, val] of Object.entries(filters)) {
-                    if (val === undefined || val === null || val === '') continue;
-                    SqlSanitizer.validateIdentifier(key, `filter key "${key}"`);
-                    filterClauses.push(`${SqlSanitizer.quoteIdentifier(key)} = $${paramIdx}`);
-                    params.push(typeof val === 'boolean' || typeof val === 'number' ? val : String(val));
-                    paramIdx++;
-                }
+                const { clauses: filterClauses, params: filterParams, nextIdx: newIdx } =
+                    buildFilterClauses(filters, paramIdx);
+                params.push(...filterParams);
+                paramIdx = newIdx;
 
                 if (this.config.languageColumn && options.language) {
                     filterClauses.push(`${SqlSanitizer.quoteIdentifier(this.config.languageColumn)} = $${paramIdx}`);
@@ -77,9 +73,7 @@ export class AdvancedStrategy {
 
                 const table = SqlSanitizer.quoteIdentifier(this.config.tableName, 'tableName');
 
-                // Optimize: Only count total rows on the first page or if explicitly requested (#1M)
-                const shouldCount = options.skipTotalCount === false || (options.skipTotalCount === undefined && page === 1);
-                const totalCountExpr = shouldCount ? 'COUNT(*) OVER() as total_count' : '0 as total_count';
+                const countExpr = totalCountExpr(options.skipTotalCount, page);
 
                 const sql = `
                     WITH search_results AS (
@@ -88,7 +82,7 @@ export class AdvancedStrategy {
                         FROM ${table}
                         WHERE (${filterClause}) ${where}
                     )
-                    SELECT *, ${totalCountExpr}
+                    SELECT *, ${countExpr}
                     FROM search_results
                     ORDER BY relevance DESC
                     LIMIT ${limit} OFFSET ${skip}
@@ -96,7 +90,7 @@ export class AdvancedStrategy {
 
                 // Pass signal to tx.query (#16)
                 const rows = await tx.query<Record<string, unknown>>(sql, params as unknown[], { signal: options.abortSignal });
-                return this.mapRowsToResult<T>(rows, page, limit);
+                return mapRowsToResult<T>(rows, page, limit);
             }, { signal: options.abortSignal });
         } catch (err: unknown) {
             const error = err as Error;
@@ -105,12 +99,4 @@ export class AdvancedStrategy {
         }
     }
 
-    private mapRowsToResult<T>(rows: Record<string, unknown>[], page: number, limit: number): SearchResult<T> {
-        const total = rows.length > 0 ? Number(rows[0].total_count) : 0;
-        const totalPages = Math.ceil(total / limit);
-        return {
-            data: rows as unknown as T[],
-            pagination: { page, limit, total, totalPages, hasNext: page < totalPages, hasPrev: page > 1 },
-        };
-    }
 }

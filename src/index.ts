@@ -13,3 +13,4 @@ export * from './strategies/lite-strategy';
 export * from './strategies/advanced-strategy';
 export * from './strategies/vector-strategy';
 export * from './strategies/fts-strategy';
+export * from './core/result-mapper';

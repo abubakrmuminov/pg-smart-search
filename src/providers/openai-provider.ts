@@ -42,8 +42,8 @@ export class OpenAIProvider implements VectorProvider {
                 headers: {
                     'Content-Type': 'application/json',
                     'Authorization': `Bearer ${this.apiKey}`,
-                    'X-SDK-Version': '1.2.1',
-                    'User-Agent': 'pg-smart-search/1.2.1'
+                    'X-SDK-Version': '1.4.0',
+                    'User-Agent': 'pg-smart-search/1.4.0'
                 },
                 body: JSON.stringify({ input: text, model: this.model }),
                 signal,

@@ -1,68 +1,97 @@
 /**
  * Production-ready Metrics Collector for pg-smart-search.
  * Tracks performance, cache hits/misses, and provider health.
+ * Uses a ring buffer for O(1) latency recording.
  */
+
+const LATENCY_BUFFER_SIZE = 1000;
+
 export class MetricsCollector {
-    private metrics = {
-        totalSearches: 0,
-        cacheHits: 0,
-        cacheMisses: 0,
-        dbLatencies: [] as number[],
-        providerErrors: 0,
-        strategyUsage: {} as Record<string, number>
-    };
+    private totalSearches = 0;
+    private cacheHits = 0;
+    private cacheMisses = 0;
+    private providerErrors = 0;
+    private strategyUsage: Record<string, number> = {};
+
+    // Ring buffer for O(1) insert instead of O(n) Array.shift()
+    private latencyBuffer = new Float64Array(LATENCY_BUFFER_SIZE);
+    private latencyIdx = 0;
+    private latencyCount = 0;
 
     /** Record a search start */
     recordSearch(strategy: string) {
-        this.metrics.totalSearches++;
-        this.metrics.strategyUsage[strategy] = (this.metrics.strategyUsage[strategy] || 0) + 1;
+        this.totalSearches++;
+        this.strategyUsage[strategy] = (this.strategyUsage[strategy] || 0) + 1;
     }
 
     /** Record cache hit */
     recordCacheHit() {
-        this.metrics.cacheHits++;
+        this.cacheHits++;
     }
 
     /** Record cache miss */
     recordCacheMiss() {
-        this.metrics.cacheMisses++;
+        this.cacheMisses++;
     }
 
-    /** Record database query latency */
+    /** Record database query latency — O(1) via ring buffer */
     recordDbLatency(ms: number) {
-        this.metrics.dbLatencies.push(ms);
-        if (this.metrics.dbLatencies.length > 1000) this.metrics.dbLatencies.shift();
+        this.latencyBuffer[this.latencyIdx % LATENCY_BUFFER_SIZE] = ms;
+        this.latencyIdx++;
+        if (this.latencyCount < LATENCY_BUFFER_SIZE) this.latencyCount++;
     }
 
     /** Record external provider error (OpenAI/Gemini) */
     recordProviderError() {
-        this.metrics.providerErrors++;
+        this.providerErrors++;
     }
 
     /** Get summary of all metrics */
     getSummary() {
-        const avgLatency = this.metrics.dbLatencies.length > 0
-            ? this.metrics.dbLatencies.reduce((a, b) => a + b, 0) / this.metrics.dbLatencies.length
-            : 0;
+        const latencies: number[] = [];
+        let sum = 0;
+
+        if (this.latencyCount < LATENCY_BUFFER_SIZE) {
+            // Buffer haven't wrapped around yet
+            for (let i = 0; i < this.latencyCount; i++) {
+                const val = this.latencyBuffer[i];
+                latencies.push(val);
+                sum += val;
+            }
+        } else {
+            // Buffer has wrapped around, start from the oldest (current latencyIdx % SIZE)
+            for (let i = 0; i < LATENCY_BUFFER_SIZE; i++) {
+                const val = this.latencyBuffer[(this.latencyIdx + i) % LATENCY_BUFFER_SIZE];
+                latencies.push(val);
+                sum += val;
+            }
+        }
+
+        const avgLatency = this.latencyCount > 0 ? sum / this.latencyCount : 0;
 
         return {
-            ...this.metrics,
+            totalSearches: this.totalSearches,
+            cacheHits: this.cacheHits,
+            cacheMisses: this.cacheMisses,
+            dbLatencies: latencies,
+            providerErrors: this.providerErrors,
+            strategyUsage: this.strategyUsage,
             avgDbLatencyMs: Math.round(avgLatency * 100) / 100,
-            cacheHitRate: this.metrics.totalSearches > 0
-                ? Math.round((this.metrics.cacheHits / this.metrics.totalSearches) * 100) / 100
-                : 0
+            cacheHitRate: this.totalSearches > 0
+                ? Math.round((this.cacheHits / this.totalSearches) * 100) / 100
+                : 0,
         };
     }
 
     /** Reset all metrics */
     reset() {
-        this.metrics = {
-            totalSearches: 0,
-            cacheHits: 0,
-            cacheMisses: 0,
-            dbLatencies: [],
-            providerErrors: 0,
-            strategyUsage: {}
-        };
+        this.totalSearches = 0;
+        this.cacheHits = 0;
+        this.cacheMisses = 0;
+        this.providerErrors = 0;
+        this.strategyUsage = {};
+        this.latencyBuffer = new Float64Array(LATENCY_BUFFER_SIZE);
+        this.latencyIdx = 0;
+        this.latencyCount = 0;
     }
 }

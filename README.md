@@ -19,7 +19,7 @@ A high-performance Search SDK for PostgreSQL that provides speed and relevance c
 - 🚀 **CLI Migration Suite (v1.2+)**: Automated interactive database setup and index migration tool.
 - 📊 **Monitoring & Metrics (v1.3+)**: Real-time tracking of `cacheHitRate`, `dbLatency`, and `providerErrors` via `engine.metrics`.
 
-## 🚀 Performance (Elite Tier)
+## 🚀 Performance Benchmarks
 
 | Metric                      | 100k Rows    | 1M Rows      |
 | :-------------------------- | :----------- | :----------- |

@@ -1,6 +1,7 @@
 import { DatabaseAdapter, SearchResult } from '../adapters/base-adapter';
 import { SearchOptions, TrigramEngineConfig } from '../engines/trigram-engine';
 import { SqlSanitizer } from '../core/sql-sanitizer';
+import { mapRowsToResult, buildFilterClauses, totalCountExpr } from '../core/result-mapper';
 
 /**
  * VectorStrategy — Semantic similarity search using pgvector.
@@ -34,15 +35,10 @@ export class VectorStrategy {
             const params: unknown[] = [JSON.stringify(embedding)]; // $1 = vector as string (#5)
             let paramIdx = 2;
 
-            // Build filter clauses
-            const filterClauses: string[] = [];
-            for (const [key, val] of Object.entries(filters)) {
-                if (val === undefined || val === null || val === '') continue;
-                SqlSanitizer.validateIdentifier(key, `filter key "${key}"`);
-                filterClauses.push(`${SqlSanitizer.quoteIdentifier(key)} = $${paramIdx}`);
-                params.push(typeof val === 'boolean' || typeof val === 'number' ? val : String(val));
-                paramIdx++;
-            }
+            const { clauses: filterClauses, params: filterParams, nextIdx: newIdx } =
+                buildFilterClauses(filters, paramIdx);
+            params.push(...filterParams);
+            paramIdx = newIdx;
 
             if (this.config.languageColumn && options.language) {
                 filterClauses.push(`${SqlSanitizer.quoteIdentifier(this.config.languageColumn)} = $${paramIdx}`);
@@ -57,7 +53,7 @@ export class VectorStrategy {
             const sql = `
                 SELECT *, 
                        (1 - (embedding <=> $1::vector)) as relevance,
-                       COUNT(*) OVER() as total_count
+                       ${totalCountExpr(options.skipTotalCount, page)}
                 FROM ${table}
                 ${where}
                 ORDER BY embedding <=> $1::vector
@@ -65,7 +61,7 @@ export class VectorStrategy {
             `;
 
             const rows = await this.adapter.query<Record<string, unknown>>(sql, params as unknown[], { signal: options.abortSignal });
-            return this.mapRowsToResult<T>(rows, page, limit);
+            return mapRowsToResult<T>(rows, page, limit);
         } catch (err: unknown) {
             const error = err as Error;
             if (error.name === 'AbortError' || error.message === 'AbortError') throw err;
@@ -73,12 +69,4 @@ export class VectorStrategy {
         }
     }
 
-    private mapRowsToResult<T>(rows: Record<string, unknown>[], page: number, limit: number): SearchResult<T> {
-        const total = rows.length > 0 ? Number(rows[0].total_count) : 0;
-        const totalPages = Math.ceil(total / limit);
-        return {
-            data: rows as unknown as T[],
-            pagination: { page, limit, total, totalPages, hasNext: page < totalPages, hasPrev: page > 1 },
-        };
-    }
 }

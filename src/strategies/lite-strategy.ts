@@ -1,6 +1,7 @@
 import { DatabaseAdapter, SearchResult } from '../adapters/base-adapter';
 import { SearchOptions, TrigramEngineConfig } from '../engines/trigram-engine';
 import { SqlSanitizer } from '../core/sql-sanitizer';
+import { mapRowsToResult, buildFilterClauses, totalCountExpr } from '../core/result-mapper';
 
 /**
  * LiteStrategy — Simple ILIKE search with no special PostgreSQL extensions required.
@@ -26,23 +27,17 @@ export class LiteStrategy {
             const params: unknown[] = [normalized]; // $1 = search query (#6)
             let paramIdx = 2;
 
-            const whereClauses: string[] = [];
-
-            // Build filter clauses with validated identifiers (#6, #19)
-            for (const [key, val] of Object.entries(filters)) {
-                if (val === undefined || val === null || val === '') continue;
-                SqlSanitizer.validateIdentifier(key, `filter key "${key}"`);
-                whereClauses.push(`${SqlSanitizer.quoteIdentifier(key)} = $${paramIdx}`);
-                params.push(typeof val === 'boolean' || typeof val === 'number' ? val : String(val));
-                paramIdx++;
-            }
-
             // ILIKE search — $1 is the parameterized query
             const searchOR = this.config.searchColumns
                 .map(col => `${SqlSanitizer.quoteIdentifier(col)} ILIKE '%' || $1 || '%'`)
                 .join(' OR ');
 
-            whereClauses.push(`(${searchOR})`);
+            const { clauses: filterClauses, params: filterParams, nextIdx } =
+                buildFilterClauses(filters, paramIdx);
+            const whereClauses = [...filterClauses, `(${searchOR})`];
+            params.push(...filterParams);
+            paramIdx = nextIdx;
+
 
             if (this.config.languageColumn && options.language) {
                 whereClauses.push(`${SqlSanitizer.quoteIdentifier(this.config.languageColumn)} = $${paramIdx}`);
@@ -62,11 +57,10 @@ export class LiteStrategy {
             const table = SqlSanitizer.quoteIdentifier(this.config.tableName, 'tableName');
             
             // Optimize: Only count total rows on the first page or if explicitly requested (#1M)
-            const shouldCount = options.skipTotalCount === false || (options.skipTotalCount === undefined && page === 1);
-            const totalCountExpr = shouldCount ? 'COUNT(*) OVER() as total_count' : '0 as total_count';
+            const countExpr = totalCountExpr(options.skipTotalCount, page);
 
             const sql = `
-                SELECT *, ${totalCountExpr} 
+                SELECT *, ${countExpr} 
                 FROM ${table}
                 ${where}
                 ORDER BY ${idCol} ASC
@@ -74,7 +68,7 @@ export class LiteStrategy {
             `;
 
             const rows = await this.adapter.query<Record<string, unknown>>(sql, params as unknown[], { signal: options.abortSignal });
-            return this.mapRowsToResult<T>(rows, page, limit);
+            return mapRowsToResult<T>(rows, page, limit);
         } catch (err: unknown) {
             const error = err as Error;
             if (error.name === 'AbortError' || error.message === 'AbortError') throw err;
@@ -82,12 +76,4 @@ export class LiteStrategy {
         }
     }
 
-    private mapRowsToResult<T>(rows: Record<string, unknown>[], page: number, limit: number): SearchResult<T> {
-        const total = rows.length > 0 ? Number(rows[0].total_count) : 0;
-        const totalPages = Math.ceil(total / limit);
-        return {
-            data: rows as unknown as T[],
-            pagination: { page, limit, total, totalPages, hasNext: page < totalPages, hasPrev: page > 1 },
-        };
-    }
 }

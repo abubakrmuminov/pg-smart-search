@@ -12,17 +12,20 @@ export class QueryProcessor {
             .replace(/\s+/g, ' ');      // Collapse multiple spaces
     }
 
+    /** Pre-computed layout map EN → RU (allocated once) */
+    private static readonly layoutMap: Record<string, string> = (() => {
+        const en = "qwertyuiop[]asdfghjkl;'zxcvbnm,./QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>?".split('');
+        const ru = "йцукенгшщзхъфывапролджэячсмитьбю.ЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮ,".split('');
+        const m: Record<string, string> = {};
+        en.forEach((c, i) => m[c] = ru[i]);
+        return m;
+    })();
+
     /**
      * Convert English keyboard layout to Russian (Smart Layout Fallback)
      */
     static convertLayout(query: string): string {
-        const en = "qwertyuiop[]asdfghjkl;'zxcvbnm,./QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>?".split('');
-        const ru = "йцукенгшщзхъфывапролджэячсмитьбю.ЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮ,".split('');
-        
-        const map: Record<string, string> = {};
-        en.forEach((char, i) => map[char] = ru[i]);
-
-        return query.split('').map(char => map[char] || char).join('');
+        return query.split('').map(c => this.layoutMap[c] || c).join('');
     }
 
     /**
