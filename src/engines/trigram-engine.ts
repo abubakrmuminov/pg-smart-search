@@ -36,7 +36,12 @@ export interface TrigramEngineConfig {
     tableName: string;
     /** Columns to include in full-text / trigram search */
     searchColumns: string[];
-    /** Optional column that stores the language code per row */
+    /**
+     * Optional column that stores the language code per row, used as an equality filter
+     * against `SearchOptions.language` verbatim (not resolved/mapped). Its stored values
+     * must therefore match whatever you pass as `language` -- if you pass ISO codes
+     * ('ru', 'en', the documented convention, #E1), this column must store ISO codes too.
+     */
     languageColumn?: string;
     /** Primary key column name (default: 'id') */
     idColumn?: string;
@@ -62,6 +67,13 @@ export interface TrigramEngineConfig {
 
 export interface SearchOptions {
     query: string;
+    /**
+     * ISO 639-1 language code (e.g. 'ru', 'en') -- drives FTS text search configuration
+     * selection (mapped internally, #E1), the RU-specific layout/transliteration
+     * fallbacks in hybridSearch, and (verbatim, unmapped) the `languageColumn` equality
+     * filter if configured. A raw PostgreSQL ts_config name ('russian') also still works
+     * for FTS, for backward compatibility, but won't trigger the RU-specific fallbacks.
+     */
     language?: string;
     page?: number;
     limit?: number;
@@ -82,8 +94,19 @@ export interface HealthStatus {
     details?: Record<string, unknown>;
 }
 
+/** Result of TrigramSearchEngine.verifyIndexes() (#D8) */
+export interface IndexVerificationResult {
+    /** True when no sequential scans were detected on any checked path. */
+    ok: boolean;
+    /** Human-readable descriptions of any Seq Scan (or check failure) found. */
+    warnings: string[];
+}
+
 /** Maximum number of rows returned in a single query to protect against OOM */
 const MAX_ROWS = 10_000;
+
+/** How long hybridSearch waits for FTS before hedging with the standard path (#D2) */
+const HYBRID_HEDGE_DELAY_MS = 25;
 
 /**
  * Tracks a single in-flight search shared by every caller that dedupes onto the same
@@ -140,6 +163,25 @@ export class TrigramSearchEngine {
             : DEFAULT_MAX_QUERY_LENGTH;
         this.config.tier = config.tier || SearchTier.STANDARD;
         this.config.defaultTTL = config.defaultTTL || 3600; // Increased from 60 to 3600 for performance (#1M)
+
+        // (#D3) Without ftsColumn, FTSStrategy builds to_tsvector(col1) || to_tsvector(col2)
+        // on the fly. The CLI (`pg-smart-init`) only ever generates one GIN index PER
+        // COLUMN, never a matching combined-expression index -- so that OR'd expression
+        // can never use any of them and silently seq-scans on every hybrid/FTS search.
+        // A single pre-computed `ftsColumn` (Turbo Mode) sidesteps this entirely (one
+        // column, one matching index). Warn rather than throw: existing multi-column
+        // configs still work today, just slower than they could.
+        if (
+            (this.config.tier === SearchTier.STANDARD) &&
+            this.config.searchColumns.length > 1 &&
+            !this.config.ftsColumn
+        ) {
+            this.config.logger?.warn(
+                'Multi-column full-text search without ftsColumn will not use any index (seq scan). ' +
+                'Set ftsColumn to a pre-computed tsvector column (Turbo Mode) covering all searchColumns.',
+                { searchColumns: this.config.searchColumns, tier: this.config.tier },
+            );
+        }
 
         // (#B9) Pass metrics down so recordDbLatency covers every strategy's query path,
         // not just standardSearch.
@@ -353,19 +395,51 @@ export class TrigramSearchEngine {
                 throw err;
             });
 
-        // Start both in parallel
+        // Start FTS immediately.
         const ftsGuarded = guard(this.ftsStrategy.search<T>(normalized, { ...options, abortSignal: signal }))
             .then(res => {
                 if (res.data.length > 0) internalController.abort();
                 return res;
             });
-        const standardGuarded = guard(this.standardSearch<T>(normalized, { ...options, abortSignal: signal }))
+
+        const runStandard = () => guard(this.standardSearch<T>(normalized, { ...options, abortSignal: signal }))
             .then(res => {
                 if (res.data.length > 0) internalController.abort();
                 return res;
             });
 
-        // Optimization: True race between FTS and Standard search (#1M). Both branches are
+        let standardGuarded: Promise<SearchResult<T>>;
+
+        // (#D2) Hedge instead of always racing both immediately: start standard only after
+        // a short delay, or right away if FTS has already come back empty -- whichever is
+        // first. This only pays off when ftsColumn is configured (a real index-backed FTS
+        // path); without it, FTS itself has to seq-scan, so there's no reason to expect it
+        // to reliably beat standard, and delaying standard would just add latency for
+        // nothing -- keep racing both immediately in that case, as before.
+        if (this.config.ftsColumn) {
+            standardGuarded = new Promise<SearchResult<T>>((resolve) => {
+                let started = false;
+                const start = () => {
+                    if (started) return;
+                    started = true;
+                    resolve(runStandard());
+                };
+
+                const timer = setTimeout(start, HYBRID_HEDGE_DELAY_MS);
+                timer.unref?.(); // don't keep the process alive on this alone
+
+                ftsGuarded.then(res => {
+                    clearTimeout(timer);
+                    // FTS found data: internalController.abort() already fired above, and
+                    // the race below resolves off ftsGuarded -- standard never needs to run.
+                    if (res.data.length === 0) start();
+                });
+            });
+        } else {
+            standardGuarded = runStandard();
+        }
+
+        // Optimization: race between FTS and Standard search (#1M). Both branches are
         // guarded above, so this only rejects on a genuine (non-abort) query failure.
         let results = await Promise.race([ftsGuarded, standardGuarded]);
 
@@ -418,6 +492,15 @@ export class TrigramSearchEngine {
 
     /**
      * Performs a parameterized ILIKE search across all search columns.
+     *
+     * (#D7) This is intentionally the same query LiteStrategy runs -- the "STANDARD" tier
+     * isn't a different query, it's the same ILIKE running against a table that's
+     * expected to have a `gin_trgm_ops` GIN index (created by the `pg-smart-init` CLI for
+     * this tier). That index transparently accelerates `LIKE`/`ILIKE` pattern matching in
+     * Postgres, not just the `%`/`<%` similarity operators, so the SQL doesn't need to
+     * change to benefit from it -- LITE makes no such assumption and is meant for tables
+     * without that index. If this ever needs to diverge further (e.g. ranking, not just
+     * filtering), that's a real feature gap, not just a documentation one.
      */
     private async standardSearch<T>(query: string, options: SearchOptions): Promise<SearchResult<T>> {
         const { page = 1, limit = 20, filters = {} } = options;
@@ -486,79 +569,85 @@ export class TrigramSearchEngine {
         const threshold = ThresholdCalculator.calculate(query);
         const skip = options.cursor ? 0 : (page - 1) * limit;
 
-        return this.adapter.transaction(async (tx) => {
-            await tx.execute(`SET LOCAL pg_trgm.word_similarity_threshold = ${threshold};`, [], { signal: options.abortSignal });
+        const params: unknown[] = [query];
+        let paramIdx = 2;
 
-            const params: unknown[] = [query];
-            let paramIdx = 2;
+        const { clauses: filterClauses, params: filterParams, nextIdx } =
+            buildFilterClauses(filters, paramIdx);
+        params.push(...filterParams);
+        paramIdx = nextIdx;
 
-            const { clauses: filterClauses, params: filterParams, nextIdx } =
-                buildFilterClauses(filters, paramIdx);
-            params.push(...filterParams);
-            paramIdx = nextIdx;
+        const whereClauses = [...filterClauses];
+        if (this.config.languageColumn && options.language) {
+            whereClauses.push(`${SqlSanitizer.quoteIdentifier(this.config.languageColumn)} = $${paramIdx}`);
+            params.push(options.language);
+            paramIdx++;
+        }
 
-            const whereClauses = [...filterClauses];
-            if (this.config.languageColumn && options.language) {
-                whereClauses.push(`${SqlSanitizer.quoteIdentifier(this.config.languageColumn)} = $${paramIdx}`);
-                params.push(options.language);
-                paramIdx++;
-            }
+        const idCol = SqlSanitizer.quoteIdentifier(this.config.idColumn || 'id', 'idColumn');
+        if (options.cursor) {
+            whereClauses.push(`${idCol} > $${paramIdx}`);
+            params.push(options.cursor);
+            paramIdx++;
+        }
 
-            const idCol = SqlSanitizer.quoteIdentifier(this.config.idColumn || 'id', 'idColumn');
-            if (options.cursor) {
-                whereClauses.push(`${idCol} > $${paramIdx}`);
-                params.push(options.cursor);
-                paramIdx++;
-            }
+        const where = whereClauses.length > 0 ? `AND ${whereClauses.join(' AND ')}` : '';
 
-            const where = whereClauses.length > 0 ? `AND ${whereClauses.join(' AND ')}` : '';
+        const simScores = this.config.searchColumns
+            .map(col => `word_similarity($1, ${SqlSanitizer.quoteIdentifier(col)})`)
+            .join(', ');
 
-            const simScores = this.config.searchColumns
-                .map(col => `word_similarity($1, ${SqlSanitizer.quoteIdentifier(col)})`)
-                .join(', ');
+        const maxSimScore = `GREATEST(${simScores})`;
 
-            const maxSimScore = `GREATEST(${simScores})`;
+        // Index-accelerated candidate pre-filter. The `<%` operator's threshold comes from
+        // the session-wide GUC set in PgAdapter (permissive by design, #D1) -- the exact
+        // per-query dynamic threshold is enforced below as a bind-parameter re-check
+        // instead of the old SET LOCAL inside a dedicated transaction (removes 3 round
+        // trips per search: BEGIN, SET LOCAL, COMMIT).
+        const filterClause = this.config.searchColumns
+            .map(col => {
+                const quoted = SqlSanitizer.quoteIdentifier(col);
+                return `(${quoted} ILIKE '%' || $1 || '%' OR $1 <% ${quoted})`;
+            })
+            .join(' OR ');
 
-            const filterClause = this.config.searchColumns
-                .map(col => {
-                    const quoted = SqlSanitizer.quoteIdentifier(col);
-                    return `(${quoted} ILIKE '%' || $1 || '%' OR $1 <% ${quoted})`;
-                })
-                .join(' OR ');
+        const table = SqlSanitizer.quoteIdentifier(this.config.tableName, 'tableName');
 
-            const table = SqlSanitizer.quoteIdentifier(this.config.tableName, 'tableName');
+        // (#C5) No COUNT(*) by default -- hasNext comes from the limit+1 probe below.
+        const countExpr = totalCountExpr(options.skipTotalCount);
+        const selectExtra = countExpr ? `, ${countExpr}` : '';
 
-            // (#C5) No COUNT(*) by default -- hasNext comes from the limit+1 probe below.
-            const countExpr = totalCountExpr(options.skipTotalCount);
-            const selectExtra = countExpr ? `, ${countExpr}` : '';
+        const limitClause = buildLimitClause(limit, skip, paramIdx);
+        params.push(...limitClause.params);
+        paramIdx = limitClause.nextIdx;
 
-            // Using distance operator <-> for GiST KNN ordering.
-            // Since LEAST is not index-backed for multiple conditions natively,
-            // we order by the first column <-> $1 (assuming a primary text column),
-            // or use a generic distance fallback. In our benchmark, only 'text' is indexed anyway.
-            const distanceOrder = this.config.searchColumns.length === 1
-                ? `${SqlSanitizer.quoteIdentifier(this.config.searchColumns[0])} <-> $1 ASC`
-                : `${SqlSanitizer.quoteIdentifier(this.config.searchColumns[0])} <-> $1 ASC`; // Defaults to the first search column for GIST KNN
+        const thresholdIdx = paramIdx;
+        params.push(threshold);
+        paramIdx++;
 
-            const limitClause = buildLimitClause(limit, skip, paramIdx);
-            params.push(...limitClause.params);
-            paramIdx = limitClause.nextIdx;
+        // (#D5) ORDER BY the same relevance expression actually reported to the caller,
+        // rather than the old `<-> $1` KNN distance on only the *first* search column --
+        // that measured whole-string similarity while the WHERE filter and reported
+        // `relevance` both use word_similarity (substring) across *all* columns, so for a
+        // short query against long text the old ordering barely correlated with relevance
+        // at all. This can't use index-accelerated KNN ordering (word_similarity isn't a
+        // distance operator), but a correct order over the already-filtered candidate set
+        // beats a fast, essentially-arbitrary one.
+        const sql = `
+            SELECT *,
+                   ${maxSimScore} as relevance
+                   ${selectExtra}
+            FROM ${table}
+            WHERE (${filterClause}) ${where}
+              AND ${maxSimScore} >= $${thresholdIdx}
+            ORDER BY relevance DESC
+            ${limitClause.clause}
+        `;
 
-            const sql = `
-                SELECT *,
-                       ${maxSimScore} as relevance
-                       ${selectExtra}
-                FROM ${table}
-                WHERE (${filterClause}) ${where}
-                ORDER BY ${distanceOrder}
-                ${limitClause.clause}
-            `;
-
-            const startDb = Date.now();
-            const rows = await tx.query<Record<string, unknown>>(sql, params as unknown[], { signal: options.abortSignal });
-            this.metrics.recordDbLatency(Date.now() - startDb);
-            return mapRowsToResult<T>(rows, page, limit);
-        }, { signal: options.abortSignal });
+        const startDb = Date.now();
+        const rows = await this.adapter.query<Record<string, unknown>>(sql, params as unknown[], { signal: options.abortSignal });
+        this.metrics.recordDbLatency(Date.now() - startDb);
+        return mapRowsToResult<T>(rows, page, limit);
     }
 
 
@@ -630,5 +719,72 @@ export class TrigramSearchEngine {
         }
 
         return status;
+    }
+
+    /**
+     * Diagnostic check (#D8): runs EXPLAIN against a representative query for each SQL
+     * path the configured tier actually uses, and flags any that resolve to a sequential
+     * scan -- e.g. a missing index, or the multi-column FTS/index mismatch warned about
+     * at construction time (#D3). Intended for manual use in development/CI, not the hot
+     * path: it issues real EXPLAIN queries against the database.
+     *
+     * @param sampleQuery - Placeholder search term used to build representative queries
+     * (default: 'sample'). The exact value doesn't matter -- EXPLAIN (without ANALYZE)
+     * reports the planner's chosen scan type without executing the query.
+     */
+    async verifyIndexes(sampleQuery = 'sample'): Promise<IndexVerificationResult> {
+        const warnings: string[] = [];
+        const table = SqlSanitizer.quoteIdentifier(this.config.tableName, 'tableName');
+
+        const checkPlan = async (label: string, sql: string, params: unknown[]): Promise<void> => {
+            try {
+                const rows = await this.adapter.query<Record<string, unknown>>(`EXPLAIN ${sql}`, params);
+                const planText = rows.map(r => Object.values(r)[0]).join('\n');
+                if (/Seq Scan/i.test(planText)) {
+                    warnings.push(
+                        `${label}: sequential scan on "${this.config.tableName}" -- check that the ` +
+                        `expected index exists and its expression matches the generated SQL exactly.`
+                    );
+                }
+            } catch (err) {
+                warnings.push(`${label}: could not verify (${(err as Error).message})`);
+            }
+        };
+
+        if (this.config.tier === SearchTier.LITE || this.config.tier === SearchTier.STANDARD) {
+            const searchOR = this.config.searchColumns
+                .map(col => `${SqlSanitizer.quoteIdentifier(col)} ILIKE '%' || $1 || '%'`)
+                .join(' OR ');
+            await checkPlan('ILIKE path', `SELECT * FROM ${table} WHERE (${searchOR}) LIMIT 20`, [sampleQuery]);
+        }
+
+        if (this.config.tier === SearchTier.STANDARD) {
+            const language = SqlSanitizer.validateLanguage(undefined);
+            const searchTarget = this.config.ftsColumn
+                ? SqlSanitizer.quoteIdentifier(this.config.ftsColumn)
+                : this.config.searchColumns
+                    .map(col => `to_tsvector('${language}', coalesce(${SqlSanitizer.quoteIdentifier(col)}, ''))`)
+                    .join(' || ');
+            await checkPlan(
+                'FTS path',
+                `SELECT * FROM ${table} WHERE (${searchTarget}) @@ websearch_to_tsquery('${language}', $1) LIMIT 20`,
+                [sampleQuery],
+            );
+        }
+
+        if (this.config.tier === SearchTier.ADVANCED) {
+            const col0 = SqlSanitizer.quoteIdentifier(this.config.searchColumns[0]);
+            await checkPlan('ADVANCED word_similarity path', `SELECT * FROM ${table} WHERE $1 <% ${col0} LIMIT 20`, [sampleQuery]);
+        }
+
+        if (this.config.tier === SearchTier.VECTOR) {
+            warnings.push('VECTOR tier: verifyIndexes() does not check pgvector index usage yet -- verify HNSW/IVFFlat indexes manually.');
+        }
+
+        const ok = warnings.length === 0;
+        if (!ok) {
+            this.config.logger?.warn('verifyIndexes found potential index issues', { warnings });
+        }
+        return { ok, warnings };
     }
 }

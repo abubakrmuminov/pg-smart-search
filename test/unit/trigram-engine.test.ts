@@ -51,6 +51,36 @@ describe('TrigramSearchEngine — constructor validation (#15)', () => {
     });
 });
 
+describe('TrigramSearchEngine — multi-column FTS without ftsColumn warns (#D3)', () => {
+    it('warns on STANDARD tier with multiple searchColumns and no ftsColumn', () => {
+        const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+        new TrigramSearchEngine(createMockAdapter(), { ...BASE_CONFIG, tier: SearchTier.STANDARD, logger });
+
+        expect(logger.warn).toHaveBeenCalledWith(
+            expect.stringContaining('will not use any index'),
+            expect.objectContaining({ searchColumns: ['title', 'body'] }),
+        );
+    });
+
+    it('does not warn when ftsColumn is configured', () => {
+        const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+        new TrigramSearchEngine(createMockAdapter(), {
+            ...BASE_CONFIG, tier: SearchTier.STANDARD, ftsColumn: 'search_vector', logger,
+        });
+
+        expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it('does not warn for a single search column', () => {
+        const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+        new TrigramSearchEngine(createMockAdapter(), {
+            ...BASE_CONFIG, tier: SearchTier.STANDARD, searchColumns: ['title'], logger,
+        });
+
+        expect(logger.warn).not.toHaveBeenCalled();
+    });
+});
+
 describe('TrigramSearchEngine — pagination clamping (#18)', () => {
     it('clamps page to minimum 1', async () => {
         const adapter = createMockAdapter([{ total_count: 0 }]);
@@ -173,8 +203,55 @@ describe('TrigramSearchEngine — cache behavior', () => {
         await liteEngine.search({ query: 'hello' });
         await advancedEngine.search({ query: 'hello' });
 
-        expect(adapter.query).toHaveBeenCalledTimes(1);
-        expect(adapter.transaction).toHaveBeenCalledTimes(1);
+        // Both tiers query directly (AdvancedStrategy dropped its transaction wrapper as
+        // part of #D1); the point of this test is that LITE and ADVANCED don't share a
+        // cache entry -- if they collided, the second call would be a cache hit and
+        // adapter.query would only have been called once.
+        expect(adapter.query).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe('TrigramSearchEngine — verifyIndexes (#D8)', () => {
+    function createExplainAdapter(planLines: string[]): jest.Mocked<DatabaseAdapter> {
+        return {
+            query: jest.fn().mockResolvedValue(planLines.map(line => ({ 'QUERY PLAN': line }))),
+            execute: jest.fn().mockResolvedValue(undefined),
+            transaction: jest.fn(),
+        };
+    }
+
+    it('reports ok:true when no Seq Scan appears in any checked plan', async () => {
+        const adapter = createExplainAdapter(['Bitmap Heap Scan on articles', '  ->  Bitmap Index Scan on idx_articles_fts']);
+        const engine = new TrigramSearchEngine(adapter, { ...BASE_CONFIG, tier: SearchTier.STANDARD, ftsColumn: 'search_vector' });
+
+        const result = await engine.verifyIndexes();
+
+        expect(result.ok).toBe(true);
+        expect(result.warnings).toEqual([]);
+    });
+
+    it('reports ok:false and a warning when EXPLAIN shows a Seq Scan', async () => {
+        const adapter = createExplainAdapter(['Seq Scan on articles', '  Filter: ...']);
+        const engine = new TrigramSearchEngine(adapter, { ...BASE_CONFIG, tier: SearchTier.LITE });
+
+        const result = await engine.verifyIndexes();
+
+        expect(result.ok).toBe(false);
+        expect(result.warnings.some(w => w.includes('sequential scan'))).toBe(true);
+    });
+
+    it('warns unconditionally for VECTOR tier (index type not checked)', async () => {
+        const adapter = createExplainAdapter(['Index Scan']);
+        const engine = new TrigramSearchEngine(adapter, {
+            ...BASE_CONFIG,
+            tier: SearchTier.VECTOR,
+            vectorProvider: { generateEmbedding: jest.fn(), getDimensions: () => 3 },
+        });
+
+        const result = await engine.verifyIndexes();
+
+        expect(result.ok).toBe(false);
+        expect(result.warnings.some(w => w.includes('VECTOR tier'))).toBe(true);
     });
 });
 
@@ -337,8 +414,10 @@ describe('TrigramSearchEngine — hybrid search race (STANDARD tier)', () => {
         const result = await engine.search({ query: 'privet', language: 'ru', skipTotalCount: true });
 
         expect(result.data.length).toBeGreaterThan(0);
-        // fuzzySearch (the only path that reaches adapter.transaction) must not have run.
-        expect(adapter.transaction).not.toHaveBeenCalled();
+        // Only the FTS + standard race should have queried (2 calls). fuzzySearch (the RU
+        // fallback path, #D1: no longer transaction-wrapped either) must not have run --
+        // a 3rd call would mean the buggy total-based fallback check regressed.
+        expect(adapter.query).toHaveBeenCalledTimes(2);
     });
 
     it('routes cursor-based pagination straight to the id-ordered standard path, skipping FTS (#B10)', async () => {
@@ -363,5 +442,134 @@ describe('TrigramSearchEngine — hybrid search race (STANDARD tier)', () => {
 
         await expect(engine.search({ query: 'hello', cursor: 100 }))
             .rejects.toThrow(UnsupportedCursorError);
+    });
+});
+
+describe('TrigramSearchEngine — similarity search no longer uses a transaction (#D1)', () => {
+    it('ADVANCED tier queries directly instead of wrapping in adapter.transaction', async () => {
+        const adapter = createMockAdapter([{ id: 1, total_count: 0 }]);
+        const engine = new TrigramSearchEngine(adapter, { ...BASE_CONFIG, tier: SearchTier.ADVANCED });
+
+        await engine.search({ query: 'hello world' });
+
+        expect(adapter.transaction).not.toHaveBeenCalled();
+        expect(adapter.execute).not.toHaveBeenCalled(); // no more SET LOCAL
+        expect(adapter.query).toHaveBeenCalledTimes(1);
+    });
+
+    it('ADVANCED tier binds the dynamic threshold as a parameter, not interpolated SQL', async () => {
+        const adapter = createMockAdapter([{ id: 1, total_count: 0 }]);
+        const engine = new TrigramSearchEngine(adapter, { ...BASE_CONFIG, tier: SearchTier.ADVANCED });
+
+        await engine.search({ query: 'hi' }); // short query -> high threshold (0.8)
+
+        const [sql, params] = (adapter.query as jest.Mock).mock.calls[0];
+        expect(sql).not.toMatch(/word_similarity_threshold/); // no more SET LOCAL text at all
+        expect(sql).toMatch(/>=\s*\$\d+/); // bind-param re-check filter present
+        expect(params).toContain(0.8);
+    });
+
+    it('fuzzySearch (RU fallback) queries directly instead of wrapping in adapter.transaction', async () => {
+        // No FTS/standard matches -> falls through to fuzzySearch -> RU fallbacks.
+        const noMatchAdapter = createMockAdapter([]);
+        const engine = new TrigramSearchEngine(noMatchAdapter, { ...BASE_CONFIG, tier: SearchTier.STANDARD });
+
+        await engine.search({ query: 'privet', language: 'ru' });
+
+        expect(noMatchAdapter.transaction).not.toHaveBeenCalled();
+        expect(noMatchAdapter.execute).not.toHaveBeenCalled();
+    });
+});
+
+describe('TrigramSearchEngine — fuzzySearch orders by the reported relevance (#D5)', () => {
+    it('sorts by the same expression aliased as relevance, not an unrelated distance operator', async () => {
+        const noMatchAdapter = createMockAdapter([]);
+        const engine = new TrigramSearchEngine(noMatchAdapter, { ...BASE_CONFIG, tier: SearchTier.STANDARD });
+
+        await engine.search({ query: 'privet', language: 'ru' });
+
+        const fuzzyCall = (noMatchAdapter.query as jest.Mock).mock.calls.find(
+            ([sql]) => typeof sql === 'string' && sql.includes('GREATEST'),
+        );
+        expect(fuzzyCall).toBeDefined();
+        const [sql] = fuzzyCall!;
+        expect(sql).toMatch(/ORDER BY relevance DESC/);
+        expect(sql).not.toMatch(/<->/);
+    });
+});
+
+describe('TrigramSearchEngine — hedged hybrid execution (#D2)', () => {
+    it('never queries standard when FTS resolves with data quickly', async () => {
+        const ftsRows = [{ id: 1, total_count: 0 }];
+        const query = jest.fn().mockImplementation((sql: string) => {
+            if (sql.includes('ts_rank')) return Promise.resolve(ftsRows);
+            throw new Error('standard should not have been queried');
+        });
+        const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+        const engine = new TrigramSearchEngine(adapter, { ...BASE_CONFIG, tier: SearchTier.STANDARD, ftsColumn: 'search_vector' });
+
+        const result = await engine.search({ query: 'hello world' });
+
+        expect(result.data).toEqual(ftsRows);
+        expect(query).toHaveBeenCalledTimes(1);
+    });
+
+    it('hedges to standard immediately (without waiting out the full delay) when FTS resolves empty', async () => {
+        const standardRows = [{ id: 3, total_count: 0 }];
+        const query = jest.fn().mockImplementation((sql: string) => {
+            if (sql.includes('ts_rank')) return Promise.resolve([]);
+            return Promise.resolve(standardRows);
+        });
+        const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+        const engine = new TrigramSearchEngine(adapter, { ...BASE_CONFIG, tier: SearchTier.STANDARD, ftsColumn: 'search_vector' });
+
+        const start = Date.now();
+        const result = await engine.search({ query: 'hello world' });
+        const elapsed = Date.now() - start;
+
+        expect(result.data).toEqual(standardRows);
+        expect(elapsed).toBeLessThan(20); // well under the 25ms hedge delay
+    });
+
+    it('hedges to standard after the delay when FTS is slower than the hedge window', async () => {
+        const standardRows = [{ id: 2, total_count: 0 }];
+        const query = jest.fn().mockImplementation((sql: string) => {
+            if (sql.includes('ts_rank')) {
+                return new Promise((resolve) => {
+                    const t = setTimeout(() => resolve([]), 200); // much slower than the hedge
+                    t.unref?.();
+                });
+            }
+            return Promise.resolve(standardRows);
+        });
+        const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+        const engine = new TrigramSearchEngine(adapter, { ...BASE_CONFIG, tier: SearchTier.STANDARD, ftsColumn: 'search_vector' });
+
+        const result = await engine.search({ query: 'hello world' });
+
+        expect(result.data).toEqual(standardRows);
+    });
+
+    it('races both immediately (no hedge delay) when ftsColumn is not configured', async () => {
+        const standardRows = [{ id: 4, total_count: 0 }];
+        const query = jest.fn().mockImplementation((sql: string) => {
+            if (sql.includes('ts_rank')) {
+                return new Promise((resolve) => {
+                    const t = setTimeout(() => resolve([]), 200);
+                    t.unref?.();
+                });
+            }
+            return Promise.resolve(standardRows);
+        });
+        const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+        // No ftsColumn configured -- hedging must be disabled, both start immediately.
+        const engine = new TrigramSearchEngine(adapter, { ...BASE_CONFIG, tier: SearchTier.STANDARD });
+
+        const start = Date.now();
+        const result = await engine.search({ query: 'hello world' });
+        const elapsed = Date.now() - start;
+
+        expect(result.data).toEqual(standardRows);
+        expect(elapsed).toBeLessThan(20); // standard already in flight, no hedge wait
     });
 });

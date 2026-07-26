@@ -7,7 +7,16 @@ import { MetricsCollector } from '../core/metrics-collector';
 
 /**
  * AdvancedStrategy — High-performance similarity search using pg_trgm word_similarity.
- * Optimized for high-volume workloads; benefits from RUM indexes for ordering.
+ *
+ * NOTE (#D4): despite the tier's name/docs suggesting RUM-index-accelerated ordering,
+ * this still ranks via a computed `word_similarity()` expression, which Postgres cannot
+ * serve from a GIN/GiST/RUM index -- every candidate that survives the WHERE filter gets
+ * its relevance computed and sorted in memory. A genuine RUM-backed `ORDER BY col <=> $1`
+ * rewrite was deliberately NOT attempted here: the RUM extension isn't installable in the
+ * environment this was verified against (`CREATE EXTENSION rum` fails: extension not
+ * available), so that rewrite could not be tested against a real query plan and would be
+ * a blind guess at RUM's exact operator behavior. Treat "RUM indices" in this tier's
+ * documentation as aspirational until someone can verify it against a real RUM install.
  */
 export class AdvancedStrategy {
     constructor(
@@ -17,7 +26,7 @@ export class AdvancedStrategy {
     ) {}
 
     /**
-     * Searches using word_similarity scoring with a dynamic threshold set per transaction.
+     * Searches using word_similarity scoring against a dynamic per-query threshold.
      *
      * @param normalized - Pre-normalized search query
      * @param options - Search options (pagination, filters, language, abortSignal)
@@ -32,73 +41,76 @@ export class AdvancedStrategy {
         const skip = (page - 1) * limit;
 
         try {
-            return await this.adapter.transaction(async (tx) => {
-                // Dynamic threshold is a computed number — safe to embed
-                await tx.execute(
-                    `SET LOCAL pg_trgm.word_similarity_threshold = ${threshold};`,
-                    [],
-                    { signal: options.abortSignal },
-                );
+            const params: unknown[] = [normalized];
+            let paramIdx = 2;
 
-                const params: unknown[] = [normalized];
-                let paramIdx = 2;
+            const { clauses: filterClauses, params: filterParams, nextIdx: newIdx } =
+                buildFilterClauses(filters, paramIdx);
+            params.push(...filterParams);
+            paramIdx = newIdx;
 
-                const { clauses: filterClauses, params: filterParams, nextIdx: newIdx } =
-                    buildFilterClauses(filters, paramIdx);
-                params.push(...filterParams);
-                paramIdx = newIdx;
+            if (this.config.languageColumn && options.language) {
+                filterClauses.push(`${SqlSanitizer.quoteIdentifier(this.config.languageColumn)} = $${paramIdx}`);
+                params.push(options.language);
+                paramIdx++;
+            }
 
-                if (this.config.languageColumn && options.language) {
-                    filterClauses.push(`${SqlSanitizer.quoteIdentifier(this.config.languageColumn)} = $${paramIdx}`);
-                    params.push(options.language);
-                    paramIdx++;
-                }
+            const where = filterClauses.length > 0 ? `AND ${filterClauses.join(' AND ')}` : '';
 
-                const where = filterClauses.length > 0 ? `AND ${filterClauses.join(' AND ')}` : '';
+            // $1 = query — parameterized (#4)
+            const simScores = this.config.searchColumns
+                .map(col => `word_similarity($1, ${SqlSanitizer.quoteIdentifier(col)})`)
+                .join(' + ');
 
-                // $1 = query — parameterized (#4)
-                const simScores = this.config.searchColumns
-                    .map(col => `word_similarity($1, ${SqlSanitizer.quoteIdentifier(col)})`)
-                    .join(' + ');
+            const relevanceScore = `(${simScores}) / ${this.config.searchColumns.length}`;
 
-                const relevanceScore = `(${simScores}) / ${this.config.searchColumns.length}`;
+            // Index-accelerated candidate pre-filter. The `<%` operator's threshold comes
+            // from the session-wide GUC set in PgAdapter (permissive by design, #D1) --
+            // the exact per-query dynamic threshold is enforced below as a bind-parameter
+            // re-check instead of the old SET LOCAL inside a dedicated transaction
+            // (removes 3 round trips per search: BEGIN, SET LOCAL, COMMIT).
+            const filterClause = this.config.searchColumns
+                .map(col => {
+                    const quoted = SqlSanitizer.quoteIdentifier(col);
+                    return `(${quoted} ILIKE '%' || $1 || '%' OR $1 <% ${quoted})`;
+                })
+                .join(' OR ');
 
-                const filterClause = this.config.searchColumns
-                    .map(col => {
-                        const quoted = SqlSanitizer.quoteIdentifier(col);
-                        return `(${quoted} ILIKE '%' || $1 || '%' OR $1 <% ${quoted})`;
-                    })
-                    .join(' OR ');
+            const table = SqlSanitizer.quoteIdentifier(this.config.tableName, 'tableName');
 
-                const table = SqlSanitizer.quoteIdentifier(this.config.tableName, 'tableName');
+            // (#C5) No COUNT(*) by default -- hasNext comes from the limit+1 probe below.
+            const countExpr = totalCountExpr(options.skipTotalCount);
+            const selectExtra = countExpr ? `, ${countExpr}` : '';
 
-                // (#C5) No COUNT(*) by default -- hasNext comes from the limit+1 probe below.
-                const countExpr = totalCountExpr(options.skipTotalCount);
-                const selectExtra = countExpr ? `, ${countExpr}` : '';
+            const limitClause = buildLimitClause(limit, skip, paramIdx);
+            params.push(...limitClause.params);
+            paramIdx = limitClause.nextIdx;
 
-                const limitClause = buildLimitClause(limit, skip, paramIdx);
-                params.push(...limitClause.params);
-                paramIdx = limitClause.nextIdx;
+            const thresholdIdx = paramIdx;
+            params.push(threshold);
+            paramIdx++;
 
-                const sql = `
-                    WITH search_results AS (
-                        SELECT *,
-                               ${relevanceScore} as relevance
-                        FROM ${table}
-                        WHERE (${filterClause}) ${where}
-                    )
-                    SELECT * ${selectExtra}
-                    FROM search_results
-                    ORDER BY relevance DESC
-                    ${limitClause.clause}
-                `;
+            // (#D4) Flattened out of a WITH-CTE: modern Postgres (12+) inlines a
+            // single-reference, non-recursive CTE like the old one anyway, so this isn't
+            // a behavior change, just one less layer for the planner (and the reader) to
+            // see through. The fundamental cost -- computing relevance for every row that
+            // passes the WHERE filter, then sorting -- is unavoidable without a real
+            // ordering-capable index (see class-level note on RUM above).
+            const sql = `
+                SELECT *,
+                       ${relevanceScore} as relevance
+                       ${selectExtra}
+                FROM ${table}
+                WHERE (${filterClause}) ${where}
+                  AND ${relevanceScore} >= $${thresholdIdx}
+                ORDER BY relevance DESC
+                ${limitClause.clause}
+            `;
 
-                // Pass signal to tx.query (#16)
-                const startDb = Date.now();
-                const rows = await tx.query<Record<string, unknown>>(sql, params as unknown[], { signal: options.abortSignal });
-                this.metrics?.recordDbLatency(Date.now() - startDb);
-                return mapRowsToResult<T>(rows, page, limit);
-            }, { signal: options.abortSignal });
+            const startDb = Date.now();
+            const rows = await this.adapter.query<Record<string, unknown>>(sql, params as unknown[], { signal: options.abortSignal });
+            this.metrics?.recordDbLatency(Date.now() - startDb);
+            return mapRowsToResult<T>(rows, page, limit);
         } catch (err: unknown) {
             const error = err as Error;
             if (isAbortError(err)) throw err;

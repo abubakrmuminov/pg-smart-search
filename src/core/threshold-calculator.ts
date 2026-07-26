@@ -1,5 +1,14 @@
 export class ThresholdCalculator {
     /**
+     * The most permissive value this calculator ever returns (30+ char queries). The
+     * session-level `pg_trgm.word_similarity_threshold` GUC must be set at least this low
+     * (see PgAdapter) so the `<%` operator's index-accelerated candidate pre-filter never
+     * excludes rows that a dynamic per-query threshold computed here would otherwise want
+     * to keep -- the exact threshold is then enforced as a bind-parameter re-check (#D1).
+     */
+    static readonly MIN_THRESHOLD = 0.3;
+
+    /**
      * Calculate dynamic similarity threshold based on query length and word count.
      * Optimized for word_similarity (substring matching) which generally produces higher scores
      * than full string similarity.
@@ -29,6 +38,6 @@ export class ThresholdCalculator {
         }
 
         // Long queries (30+ chars) - allow more flexibility for typos/omissions
-        return 0.3;
+        return this.MIN_THRESHOLD;
     }
 }

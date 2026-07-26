@@ -31,8 +31,15 @@ export class FTSStrategy {
         const { page = 1, limit = 20, filters = {} } = options;
         const skip = (page - 1) * limit;
 
-        // Validate language via sanitizer (#3, #10)
-        const language = SqlSanitizer.validateLanguage(options.language);
+        // Validate language via sanitizer (#3, #10). Accepts an ISO code ('ru') or a raw
+        // PG ts_config name ('russian'); warns instead of silently stemming as English
+        // when neither is recognized (#E1).
+        const language = SqlSanitizer.validateLanguage(options.language, (input) => {
+            this.config.logger?.warn(
+                `Unrecognized language "${input}" for full-text search; falling back to English stemming.`,
+                { input, tableName: this.config.tableName },
+            );
+        });
 
         try {
             const params: unknown[] = [normalized];

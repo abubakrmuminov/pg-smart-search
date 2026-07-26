@@ -26,13 +26,14 @@ const DATABASE_URL = 'postgresql://test_user:test_password@localhost:5432/test_d
 describe('🚀 Integration: TrigramSearchEngine Live DB', () => {
     let pool: Pool;
     let engine: TrigramSearchEngine;
+    let turboEngine: TrigramSearchEngine;
 
     beforeAll(async () => {
         pool = new Pool({ connectionString: DATABASE_URL });
 
         // Basic DB setup for tests
         await pool.query('CREATE EXTENSION IF NOT EXISTS pg_trgm;');
-        
+
         await pool.query(`
             CREATE TABLE IF NOT EXISTS test_products (
                 id SERIAL PRIMARY KEY,
@@ -45,11 +46,22 @@ describe('🚀 Integration: TrigramSearchEngine Live DB', () => {
         // Insert mock data
         await pool.query(`TRUNCATE TABLE test_products RESTART IDENTITY;`);
         await pool.query(`
-            INSERT INTO test_products (name, description, lang) VALUES 
+            INSERT INTO test_products (name, description, lang) VALUES
             ('Wireless Headphones', 'Fast Bluetooth 5.0 connection, ANC', 'en'),
             ('Mechanical Keyboard', 'RGB, Outemu Blue switches', 'en'),
             ('Gaming Mouse', '10000 DPI, ergonomic design', 'en'),
             ('Беспроводные наушники', 'Отличный звук и шумоподавление', 'ru')
+        `);
+
+        // Turbo Mode column + index, so the hedged FTS/standard hybrid path (#D2) has a
+        // real ftsColumn to exercise -- the default `engine` below has none, so it never
+        // takes the hedge branch.
+        await pool.query(`
+            ALTER TABLE test_products ADD COLUMN IF NOT EXISTS search_vector tsvector
+            GENERATED ALWAYS AS (to_tsvector('english', coalesce(name, '') || ' ' || coalesce(description, ''))) STORED;
+        `);
+        await pool.query(`
+            CREATE INDEX IF NOT EXISTS idx_test_products_fts ON test_products USING GIN (search_vector);
         `);
 
         // Initialize Engine
@@ -58,6 +70,14 @@ describe('🚀 Integration: TrigramSearchEngine Live DB', () => {
             searchColumns: ['name', 'description'],
             tier: SearchTier.STANDARD,
             languageColumn: 'lang'
+        });
+
+        turboEngine = new TrigramSearchEngine(new TestPgAdapter(pool), {
+            tableName: 'test_products',
+            searchColumns: ['name', 'description'],
+            tier: SearchTier.STANDARD,
+            ftsColumn: 'search_vector',
+            languageColumn: 'lang',
         });
     });
 
@@ -86,6 +106,31 @@ describe('🚀 Integration: TrigramSearchEngine Live DB', () => {
         // We ensure the engine doesn't crash at least
         expect(result.data).toBeDefined();
         expect(Array.isArray(result.data)).toBe(true);
+    });
+
+    it('verifyIndexes detects a sequential scan on an unindexed table (#D8)', async () => {
+        // test_products (created in beforeAll) has no indexes at all, so both the ILIKE
+        // and FTS paths must come back as sequential scans -- this is a real EXPLAIN
+        // against a live table, not a mocked plan.
+        const result = await engine.verifyIndexes('headphones');
+        expect(result.ok).toBe(false);
+        expect(result.warnings.length).toBeGreaterThan(0);
+        expect(result.warnings.some(w => w.includes('sequential scan'))).toBe(true);
+    });
+
+    it('hedged hybrid search (ftsColumn/Turbo Mode) returns a real FTS match (#D2)', async () => {
+        const result = await turboEngine.search({ query: 'Headphones', limit: 5 });
+        expect(result.data.length).toBeGreaterThan(0);
+        expect((result.data[0] as any).name).toBe('Wireless Headphones');
+    });
+
+    it('hedged hybrid search falls back to standard when FTS has no lexeme match (#D2)', async () => {
+        // 'phon' is a substring of "Headphones" (ILIKE-matchable) but not a whole lexeme,
+        // so websearch_to_tsquery/FTS won't match it -- this must hedge to the standard
+        // ILIKE path and still find the row.
+        const result = await turboEngine.search({ query: 'phon', limit: 5 });
+        expect(result.data.length).toBeGreaterThan(0);
+        expect((result.data[0] as any).name).toBe('Wireless Headphones');
     });
 
     it('handles keyset pagination cursor properly', async () => {

@@ -1,5 +1,6 @@
 import { Pool, PoolClient } from 'pg';
 import { DatabaseAdapter } from './base-adapter';
+import { ThresholdCalculator } from '../core/threshold-calculator';
 
 /**
  * Reads the backend PID node-postgres already receives for free during the connection
@@ -48,6 +49,14 @@ export class PgAdapter implements DatabaseAdapter {
             statement_timeout: connectionConfig?.statementTimeoutMs ?? 30_000,
             connectionTimeoutMillis: connectionConfig?.connectionTimeoutMs ?? 10_000,
             idleTimeoutMillis: connectionConfig?.idleTimeoutMs ?? 30_000,
+            // (#D1) Set the most permissive word_similarity threshold once, as a libpq
+            // startup option -- applied to every new connection with zero extra round
+            // trips, unlike the old per-query `SET LOCAL` inside a dedicated transaction.
+            // AdvancedStrategy/fuzzySearch enforce the real per-query dynamic threshold
+            // themselves via a bind-parameter re-check; this GUC only needs to stay wide
+            // enough that the `<%` operator's index pre-filter never excludes candidates
+            // a stricter dynamic threshold would otherwise want to see.
+            options: `-c pg_trgm.word_similarity_threshold=${ThresholdCalculator.MIN_THRESHOLD}`,
         };
 
         this.pool = new Pool({

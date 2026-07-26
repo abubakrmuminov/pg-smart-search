@@ -82,5 +82,29 @@ describe('SqlSanitizer', () => {
         it('falls back to english for empty string', () => {
             expect(SqlSanitizer.validateLanguage('')).toBe('english');
         });
+
+        it('maps ISO 639-1 codes to their PostgreSQL ts_config name (#E1)', () => {
+            expect(SqlSanitizer.validateLanguage('ru')).toBe('russian');
+            expect(SqlSanitizer.validateLanguage('en')).toBe('english');
+            expect(SqlSanitizer.validateLanguage('RU')).toBe('russian'); // case insensitive
+            expect(SqlSanitizer.validateLanguage('ar')).toBe('arabic');
+            expect(SqlSanitizer.validateLanguage('de')).toBe('german');
+        });
+
+        it('still accepts a raw PG config name directly (backward compatible)', () => {
+            expect(SqlSanitizer.validateLanguage('russian')).toBe('russian');
+        });
+
+        it('invokes onFallback with the unrecognized input when falling back', () => {
+            const onFallback = jest.fn();
+            expect(SqlSanitizer.validateLanguage('klingon', onFallback)).toBe('english');
+            expect(onFallback).toHaveBeenCalledWith('klingon');
+        });
+
+        it('does not invoke onFallback when the language resolves successfully', () => {
+            const onFallback = jest.fn();
+            SqlSanitizer.validateLanguage('ru', onFallback);
+            expect(onFallback).not.toHaveBeenCalled();
+        });
     });
 });

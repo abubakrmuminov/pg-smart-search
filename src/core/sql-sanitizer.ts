@@ -9,6 +9,46 @@
 /** Regex for valid SQL identifiers: letters, digits, underscores, dots (schema.table) */
 const IDENTIFIER_REGEX = /^[a-zA-Z_][a-zA-Z0-9_.]*$/;
 
+/**
+ * Maps ISO 639-1 language codes -- the public contract for `SearchOptions.language`
+ * used throughout the engine (e.g. the RU-specific layout/transliteration fallbacks in
+ * hybridSearch check `language === 'ru'`) -- to PostgreSQL's built-in text search
+ * configuration names. Before this mapping existed, `validateLanguage` only recognized
+ * full PG config names ('russian', 'english', ...), so passing the ISO code 'ru' never
+ * matched the allowlist and silently fell back to English stemming for every RU search
+ * that went through FTS (#E1).
+ */
+const ISO_TO_PG_TS_CONFIG: ReadonlyMap<string, string> = new Map([
+  ['ar', 'arabic'],
+  ['hy', 'armenian'],
+  ['eu', 'basque'],
+  ['ca', 'catalan'],
+  ['da', 'danish'],
+  ['nl', 'dutch'],
+  ['en', 'english'],
+  ['fi', 'finnish'],
+  ['fr', 'french'],
+  ['de', 'german'],
+  ['el', 'greek'],
+  ['hi', 'hindi'],
+  ['hu', 'hungarian'],
+  ['id', 'indonesian'],
+  ['ga', 'irish'],
+  ['it', 'italian'],
+  ['lt', 'lithuanian'],
+  ['ne', 'nepali'],
+  ['no', 'norwegian'],
+  ['pt', 'portuguese'],
+  ['ro', 'romanian'],
+  ['ru', 'russian'],
+  ['sr', 'serbian'],
+  ['es', 'spanish'],
+  ['sv', 'swedish'],
+  ['ta', 'tamil'],
+  ['tr', 'turkish'],
+  ['yi', 'yiddish'],
+]);
+
 /** Allowed PostgreSQL FTS language names (from pg_catalog.pg_ts_config) */
 const ALLOWED_LANGUAGES: ReadonlySet<string> = new Set([
   "simple",
@@ -94,18 +134,31 @@ export class SqlSanitizer {
   }
 
   /**
-   * Validates a PostgreSQL FTS language name against a known-safe allowlist.
-   * Falls back to 'english' if the provided value is not in the allowlist.
+   * Resolves the PostgreSQL text search configuration to use for FTS, from the public
+   * `SearchOptions.language` value.
    *
-   * @param language - The language string to validate
-   * @returns The safe language name to use
+   * Accepts either an ISO 639-1 code (the documented contract -- 'ru', 'en', 'ar', ...;
+   * matches what the RU-specific fallbacks in hybridSearch and most i18n libraries use)
+   * or, for backward compatibility, a PostgreSQL ts_config name passed directly
+   * ('russian', 'english', ...). Falls back to 'english' if neither matches (#E1: this
+   * used to be the ONLY path, since 'ru' never matched the old PG-name-only allowlist --
+   * meaning RU searches always silently stemmed as English).
+   *
+   * @param language - ISO code or PG config name from SearchOptions.language
+   * @param onFallback - Optional callback invoked with the unrecognized input when
+   * falling back to 'english', so callers with a logger can surface it instead of the
+   * failure being invisible.
+   * @returns A PostgreSQL text search configuration name safe to embed in SQL
    */
-  static validateLanguage(language: string | undefined): string {
-    const lang = (language || "english").toLowerCase().trim();
-    if (!ALLOWED_LANGUAGES.has(lang)) {
-      // Do NOT throw — silently fall back to 'english' to avoid breaking searches
-      return "english";
-    }
-    return lang;
+  static validateLanguage(language: string | undefined, onFallback?: (input: string) => void): string {
+    const raw = (language || "en").toLowerCase().trim();
+
+    const mapped = ISO_TO_PG_TS_CONFIG.get(raw);
+    if (mapped) return mapped;
+
+    if (ALLOWED_LANGUAGES.has(raw)) return raw;
+
+    onFallback?.(raw);
+    return "english";
   }
 }
