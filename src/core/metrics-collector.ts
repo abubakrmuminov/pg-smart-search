@@ -11,6 +11,7 @@ export class MetricsCollector {
     private cacheHits = 0;
     private cacheMisses = 0;
     private providerErrors = 0;
+    private searchErrors = 0;
     private strategyUsage: Record<string, number> = {};
 
     // Ring buffer for O(1) insert instead of O(n) Array.shift()
@@ -46,6 +47,16 @@ export class MetricsCollector {
         this.providerErrors++;
     }
 
+    /**
+     * Record any failed search (DB error, validation, etc.), regardless of cause.
+     * Distinct from recordProviderError, which is specifically for VECTOR tier
+     * embedding-provider failures (#B9) -- previously every search failure was
+     * miscounted as a provider error.
+     */
+    recordSearchError() {
+        this.searchErrors++;
+    }
+
     /** Get summary of all metrics */
     getSummary() {
         const latencies: number[] = [];
@@ -75,10 +86,11 @@ export class MetricsCollector {
             cacheMisses: this.cacheMisses,
             dbLatencies: latencies,
             providerErrors: this.providerErrors,
+            searchErrors: this.searchErrors,
             strategyUsage: this.strategyUsage,
             avgDbLatencyMs: Math.round(avgLatency * 100) / 100,
-            cacheHitRate: this.totalSearches > 0
-                ? Math.round((this.cacheHits / this.totalSearches) * 100) / 100
+            cacheHitRate: (this.cacheHits + this.cacheMisses) > 0
+                ? Math.round((this.cacheHits / (this.cacheHits + this.cacheMisses)) * 100) / 100
                 : 0,
         };
     }
@@ -89,6 +101,7 @@ export class MetricsCollector {
         this.cacheHits = 0;
         this.cacheMisses = 0;
         this.providerErrors = 0;
+        this.searchErrors = 0;
         this.strategyUsage = {};
         this.latencyBuffer = new Float64Array(LATENCY_BUFFER_SIZE);
         this.latencyIdx = 0;

@@ -1,5 +1,6 @@
 import { VectorProvider } from './vector-provider';
 import { withApiReliability } from '../core/api-utils';
+import { SDK_VERSION } from '../core/version';
 import PQueue from 'p-queue';
 
 /** Gemini Embeddings API response shape */
@@ -44,7 +45,7 @@ export class GeminiProvider implements VectorProvider {
                 headers: { 
                     'Content-Type': 'application/json',
                     'x-goog-api-key': this.apiKey,
-                    'X-SDK-Version': '1.4.0'
+                    'X-SDK-Version': SDK_VERSION
                 },
                 body: JSON.stringify({ content: { parts: [{ text }] } }),
                 signal,

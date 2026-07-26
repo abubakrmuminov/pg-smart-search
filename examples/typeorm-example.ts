@@ -76,7 +76,9 @@ async function main() {
         limit: 10
     });
 
-    console.log(`Found ${results.pagination.total} users.`);
+    // pagination.total is only computed when skipTotalCount: false is passed explicitly
+    // (it's an expensive COUNT(*) OVER()) -- by default just use data.length/hasNext.
+    console.log(`Found ${results.data.length} users on this page (more: ${results.pagination.hasNext}).`);
     console.log(results.data);
 
     await AppDataSource.destroy();

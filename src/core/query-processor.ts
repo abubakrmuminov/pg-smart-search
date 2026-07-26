@@ -1,5 +1,8 @@
 import { TransliterationUtils } from './transliteration-utils';
 
+/** Default maximum accepted query length in characters (#C9) */
+export const DEFAULT_MAX_QUERY_LENGTH = 256;
+
 export class QueryProcessor {
     /**
      * Normalize query: lowercase, trim, remove redundant punctuation
@@ -39,10 +42,13 @@ export class QueryProcessor {
     /**
      * Basic validation for search queries
      */
-    static validate(query: string): { valid: boolean; reason?: string } {
+    static validate(query: string, maxLength: number = DEFAULT_MAX_QUERY_LENGTH): { valid: boolean; reason?: string } {
         if (!query) return { valid: false, reason: 'empty' };
         if (query.trim().length < 2) return { valid: false, reason: 'too_short' };
-        
+        // (#C9) Reject pathologically long queries before they turn into a multi-MB ILIKE
+        // pattern, a giant cache key, or an oversized parameter payload.
+        if (query.length > maxLength) return { valid: false, reason: 'too_long' };
+
         // Check for at least one alphanumeric character (including Arabic/Cyrillic)
         if (!/[а-яА-ЯёЁa-zA-Z0-9\u0600-\u06FF]/.test(query)) {
             return { valid: false, reason: 'no_valid_chars' };

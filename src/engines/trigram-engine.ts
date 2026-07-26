@@ -1,5 +1,6 @@
-import { DatabaseAdapter, SearchResult } from '../adapters/base-adapter';
-import { QueryProcessor } from '../core/query-processor';
+import { createHash } from 'crypto';
+import { DatabaseAdapter, SearchResult, isAbortError } from '../adapters/base-adapter';
+import { QueryProcessor, DEFAULT_MAX_QUERY_LENGTH } from '../core/query-processor';
 import { ThresholdCalculator } from '../core/threshold-calculator';
 import { SqlSanitizer, SqlInjectionError } from '../core/sql-sanitizer';
 import { LiteStrategy } from '../strategies/lite-strategy';
@@ -9,7 +10,7 @@ import { FTSStrategy } from '../strategies/fts-strategy';
 import { VectorProvider } from '../providers/vector-provider';
 import { CacheProvider } from '../providers/cache-provider';
 import { MetricsCollector } from '../core/metrics-collector';
-import { mapRowsToResult, buildFilterClauses, totalCountExpr } from '../core/result-mapper';
+import { mapRowsToResult, buildFilterClauses, totalCountExpr, buildLimitClause } from '../core/result-mapper';
 
 export { SqlInjectionError };
 
@@ -43,6 +44,8 @@ export interface TrigramEngineConfig {
     ftsColumn?: string;
     /** Default page size (default: 20, must be > 0) */
     defaultLimit?: number;
+    /** Maximum accepted query length in characters (default: 256, #C9) */
+    maxQueryLength?: number;
     /** Maximum allowed page size (default: 1000) */
     maxLimit?: number;
     /** Strategy tier to use */
@@ -82,8 +85,18 @@ export interface HealthStatus {
 /** Maximum number of rows returned in a single query to protect against OOM */
 const MAX_ROWS = 10_000;
 
+/**
+ * Tracks a single in-flight search shared by every caller that dedupes onto the same
+ * cache key. `attachSubscriber` implements reference counting so that one caller's
+ * cancellation only aborts the underlying query once *every* subscriber has cancelled (#B4).
+ */
+interface InFlightEntry {
+    promise: Promise<SearchResult<any>>;
+    attachSubscriber: (callerSignal?: AbortSignal) => void;
+}
+
 export class TrigramSearchEngine {
-    private inFlightRequests = new Map<string, Promise<SearchResult<any>>>();
+    private inFlightRequests = new Map<string, InFlightEntry>();
     public readonly metrics = new MetricsCollector();
     private readonly liteStrategy: LiteStrategy;
     private readonly advancedStrategy: AdvancedStrategy;
@@ -122,13 +135,18 @@ export class TrigramSearchEngine {
         this.config.maxLimit = config.maxLimit && config.maxLimit > 0
             ? config.maxLimit
             : 1000;
+        this.config.maxQueryLength = config.maxQueryLength && config.maxQueryLength > 0
+            ? config.maxQueryLength
+            : DEFAULT_MAX_QUERY_LENGTH;
         this.config.tier = config.tier || SearchTier.STANDARD;
         this.config.defaultTTL = config.defaultTTL || 3600; // Increased from 60 to 3600 for performance (#1M)
 
-        this.liteStrategy = new LiteStrategy(this.adapter, this.config);
-        this.advancedStrategy = new AdvancedStrategy(this.adapter, this.config);
-        this.vectorStrategy = new VectorStrategy(this.adapter, this.config);
-        this.ftsStrategy = new FTSStrategy(this.adapter, this.config);
+        // (#B9) Pass metrics down so recordDbLatency covers every strategy's query path,
+        // not just standardSearch.
+        this.liteStrategy = new LiteStrategy(this.adapter, this.config, this.metrics);
+        this.advancedStrategy = new AdvancedStrategy(this.adapter, this.config, this.metrics);
+        this.vectorStrategy = new VectorStrategy(this.adapter, this.config, this.metrics);
+        this.ftsStrategy = new FTSStrategy(this.adapter, this.config, this.metrics);
     }
 
     /**
@@ -150,7 +168,7 @@ export class TrigramSearchEngine {
         const trimmed = (query || '').trim();
 
         // Validation
-        const validation = QueryProcessor.validate(trimmed);
+        const validation = QueryProcessor.validate(trimmed, this.config.maxQueryLength);
         if (!validation.valid) {
             return this.emptyResult(page, limit);
         }
@@ -175,10 +193,32 @@ export class TrigramSearchEngine {
         }
 
         // --- In-Flight Deduplication & Execution Block (#17) ---
-        let promise = this.inFlightRequests.get(cacheKey);
-        
-        if (!promise) {
-            promise = (async () => {
+        let entry = this.inFlightRequests.get(cacheKey);
+
+        if (!entry) {
+            // Shared controller for the actual DB work behind this cache key. Every caller
+            // that dedupes onto this entry "votes" to cancel via attachSubscriber below; the
+            // underlying queries only abort once ALL current subscribers have cancelled,
+            // so one caller's abortSignal can no longer empty results for every other caller
+            // sharing the same in-flight request (#B4).
+            const sharedController = new AbortController();
+            let refCount = 0;
+
+            const attachSubscriber = (callerSignal?: AbortSignal) => {
+                refCount++;
+                if (!callerSignal) return;
+                const onAbort = () => {
+                    refCount--;
+                    if (refCount <= 0) sharedController.abort();
+                };
+                if (callerSignal.aborted) onAbort();
+                else callerSignal.addEventListener('abort', onAbort, { once: true });
+            };
+
+            attachSubscriber(options.abortSignal);
+            const sharedSignal = sharedController.signal;
+
+            const promise = (async (): Promise<SearchResult<T>> => {
                 let results: SearchResult<T>;
                 let strategyUsed: string;
 
@@ -186,31 +226,42 @@ export class TrigramSearchEngine {
                     // Tier-based routing
                     if (this.config.tier === SearchTier.LITE) {
                         strategyUsed = 'LITE';
-                        results = await this.liteStrategy.search<T>(normalized, { ...options, page, limit });
+                        results = await this.liteStrategy.search<T>(normalized, { ...options, page, limit, abortSignal: sharedSignal });
                     } else if (this.config.tier === SearchTier.ADVANCED) {
                         strategyUsed = 'ADVANCED';
-                        results = await this.advancedStrategy.search<T>(normalized, { ...options, page, limit });
+                        results = await this.advancedStrategy.search<T>(normalized, { ...options, page, limit, abortSignal: sharedSignal });
                     } else if (this.config.tier === SearchTier.VECTOR) {
                         strategyUsed = 'VECTOR';
-                        results = await this.vectorStrategy.search<T>(normalized, { ...options, page, limit });
+                        results = await this.vectorStrategy.search<T>(normalized, { ...options, page, limit, abortSignal: sharedSignal });
                     } else {
                         // --- Hybrid Parallel Fast-Track Logic (Zombie Prevention) ---
                         strategyUsed = 'STANDARD+FTS';
-                        results = await this.hybridSearch<T>(normalized, { ...options, page, limit }, language);
+                        results = await this.hybridSearch<T>(normalized, { ...options, page, limit, abortSignal: sharedSignal }, language);
                     }
                     this.metrics.recordSearch(strategyUsed);
                 } catch (err: unknown) {
-                    const error = err as Error;
-                    if (error.name === 'AbortError' || error.message === 'AbortError') {
-                        return this.emptyResult(page, limit) as unknown as SearchResult<T>;
+                    if (isAbortError(err)) {
+                        // (#B11) Tag as aborted so callers can tell "cancelled" apart from a
+                        // genuine zero-match result.
+                        const aborted = this.emptyResult(page, limit) as unknown as SearchResult<T>;
+                        aborted.metadata = { ...aborted.metadata, aborted: true };
+                        return aborted;
                     }
                     this.config.logger?.error('search failed', { error: String(err), tier: this.config.tier });
-                    this.metrics.recordProviderError();
+                    // (#B9) recordProviderError is specifically for the VECTOR tier's external
+                    // embedding provider (OpenAI/Gemini); every other failure (DB error,
+                    // validation, etc.) was previously miscounted as a provider error too.
+                    this.metrics.recordSearchError();
+                    if (this.config.tier === SearchTier.VECTOR) {
+                        this.metrics.recordProviderError();
+                    }
                     throw err;
                 }
 
                 // --- Max rows guard (#22) ---
-                if (results.pagination.total > MAX_ROWS) {
+                // total is now only known when the caller opted into an exact count
+                // (skipTotalCount: false, #C5); nothing to warn about otherwise.
+                if (results.pagination.total !== undefined && results.pagination.total > MAX_ROWS) {
                     this.config.logger?.warn('result set exceeds MAX_ROWS', {
                         total: results.pagination.total,
                         MAX_ROWS,
@@ -226,7 +277,7 @@ export class TrigramSearchEngine {
                 });
 
                 // --- Cache Write ---
-                if (this.config.cacheProvider && (results.pagination.total > 0 || results.data.length > 0)) {
+                if (this.config.cacheProvider && ((results.pagination.total ?? 0) > 0 || results.data.length > 0)) {
                     try {
                         await this.config.cacheProvider.set(cacheKey, results, this.config.defaultTTL);
                     } catch (err) {
@@ -236,19 +287,23 @@ export class TrigramSearchEngine {
 
                 return results;
             })();
-            
-            // Store the inflight promise and remove it when it finishes
-            this.inFlightRequests.set(cacheKey, promise);
-            
+
+            entry = { promise, attachSubscriber };
+
+            // Store the inflight entry and remove it when it finishes
+            this.inFlightRequests.set(cacheKey, entry);
+
             // v1.3.0: Ensure removal happens immediately after resolution to unblock sequential identical queries
             promise.finally(() => {
-                if (this.inFlightRequests.get(cacheKey) === promise) {
+                if (this.inFlightRequests.get(cacheKey) === entry) {
                     this.inFlightRequests.delete(cacheKey);
                 }
             }).catch(() => {});
+        } else {
+            entry.attachSubscriber(options.abortSignal);
         }
 
-        return promise as unknown as Promise<SearchResult<T>>;
+        return entry.promise as Promise<SearchResult<T>>;
     }
 
     /**
@@ -261,46 +316,66 @@ export class TrigramSearchEngine {
         options: SearchOptions,
         language: string,
     ): Promise<SearchResult<T>> {
+        // Keyset pagination is only well-defined against the id-ordered standard path:
+        // FTS/fuzzy ranking sorts by relevance, so racing them under a cursor would
+        // silently overlap/drop rows across pages (#B10). Go straight to the strategy
+        // that actually supports it instead of racing against ones that don't.
+        if (options.cursor !== undefined && options.cursor !== null) {
+            return this.standardSearch<T>(normalized, options);
+        }
+
         const { page = 1, limit = this.config.defaultLimit! } = options;
         const internalController = new AbortController();
-        const signal = options.abortSignal || internalController.signal;
+
+        // Link the caller's signal into our own controller so that internalController.abort()
+        // (fired below when one branch wins) actually reaches BOTH in-flight queries, and the
+        // caller can still cancel everything by aborting their own signal (#B3). Previously,
+        // whenever options.abortSignal was set, queries used it directly instead of
+        // internalController.signal, making internalController.abort() a no-op and defeating
+        // Zombie Query Prevention for any caller that supplied its own signal.
+        if (options.abortSignal) {
+            if (options.abortSignal.aborted) internalController.abort();
+            else options.abortSignal.addEventListener('abort', () => internalController.abort(), { once: true });
+        }
+        const signal = internalController.signal;
+
+        const emptyFor = (): SearchResult<T> => ({
+            data: [],
+            pagination: { page, limit, total: 0, totalPages: 0, hasNext: false, hasPrev: false },
+        });
+
+        // Converts a "the other branch won and I got cancelled" rejection into an empty
+        // result so it can never win Promise.race by accident and discard a good result
+        // from the branch that's still running; a genuine query error still rejects (#B5).
+        const guard = (p: Promise<SearchResult<T>>): Promise<SearchResult<T>> =>
+            p.catch(err => {
+                if (isAbortError(err)) return emptyFor();
+                throw err;
+            });
 
         // Start both in parallel
-        const ftsPromise = this.ftsStrategy
-            .search<T>(normalized, { ...options, abortSignal: signal });
-        const standardPromise = this.standardSearch<T>(normalized, { ...options, abortSignal: signal });
+        const ftsGuarded = guard(this.ftsStrategy.search<T>(normalized, { ...options, abortSignal: signal }))
+            .then(res => {
+                if (res.data.length > 0) internalController.abort();
+                return res;
+            });
+        const standardGuarded = guard(this.standardSearch<T>(normalized, { ...options, abortSignal: signal }))
+            .then(res => {
+                if (res.data.length > 0) internalController.abort();
+                return res;
+            });
 
-        let results: SearchResult<T>;
+        // Optimization: True race between FTS and Standard search (#1M). Both branches are
+        // guarded above, so this only rejects on a genuine (non-abort) query failure.
+        let results = await Promise.race([ftsGuarded, standardGuarded]);
 
-        try {
-            // Optimization: True race between FTS and Standard search (#1M)
-            results = await Promise.race([
-                ftsPromise.then(res => {
-                    if (res.data.length > 0) internalController.abort();
-                    return res;
-                }),
-                standardPromise.then(res => {
-                    if (res.data.length > 0) internalController.abort();
-                    return res;
-                })
-            ]);
+        // If the winner found nothing, we MUST wait for the other one
+        if (results.data.length === 0) {
+            const settled = await Promise.allSettled([ftsGuarded, standardGuarded]);
+            const ftsRes = settled[0].status === 'fulfilled' ? settled[0].value : null;
+            const standardRes = settled[1].status === 'fulfilled' ? settled[1].value : null;
 
-            // If the winner found nothing, we MUST wait for the other one
-            if (results.data.length === 0) {
-                const settled = await Promise.allSettled([ftsPromise, standardPromise]);
-                const ftsRes = settled[0].status === 'fulfilled' ? settled[0].value : null;
-                const standardRes = settled[1].status === 'fulfilled' ? settled[1].value : null;
-                
-                results = (ftsRes && ftsRes.data.length > 0) ? ftsRes : (standardRes || results);
-            }
-        } catch (err) {
-            const error = err as any;
-            // Ignore intentional cancellations
-            if (error.code === '57014' || error.name === 'AbortError') {
-                results = await standardPromise.catch(() => results || { data: [], pagination: { total: 0, page, limit, totalPages: 0 } });
-            } else {
-                throw err;
-            }
+            results = (ftsRes && ftsRes.data.length > 0) ? ftsRes : (standardRes || results);
         }
 
         // Fuzzy Fallback - only if we STILL have no results in data
@@ -311,12 +386,15 @@ export class TrigramSearchEngine {
             }
         }
 
-        // Smart Layout Fallback (RU context)
-        if (results.pagination.total === 0 && language === 'ru' && /^[a-z0-9\s.,!?;:]+$/i.test(normalized)) {
+        // Smart Layout Fallback (RU context). Checked via data.length, not
+        // pagination.total: total is 0 whenever skipTotalCount causes the count to be
+        // skipped even though data exists, which previously triggered two pointless
+        // extra fuzzy-search round trips on every non-first-page 'ru' request (#B6).
+        if (results.data.length === 0 && language === 'ru' && /^[a-z0-9\s.,!?;:]+$/i.test(normalized)) {
             const corrected = QueryProcessor.convertLayout(normalized);
             if (corrected !== normalized) {
                 const correctedResults = await this.fuzzySearch<T>(corrected, options);
-                if (correctedResults.pagination.total > 0) {
+                if (correctedResults.data.length > 0) {
                     results = correctedResults;
                     results.metadata = { ...results.metadata, correctedFrom: normalized };
                 }
@@ -324,11 +402,11 @@ export class TrigramSearchEngine {
         }
 
         // ISO 9 Transliteration Fallback (RU context)
-        if (results.pagination.total === 0 && language === 'ru') {
+        if (results.data.length === 0 && language === 'ru') {
             const transliterated = QueryProcessor.transliterate(normalized);
             if (transliterated !== normalized) {
                 const transResults = await this.fuzzySearch<T>(transliterated, options);
-                if (transResults.pagination.total > 0) {
+                if (transResults.data.length > 0) {
                     results = transResults;
                     results.metadata = { ...results.metadata, transliteratedFrom: normalized };
                 }
@@ -369,9 +447,6 @@ export class TrigramSearchEngine {
 
         const table = SqlSanitizer.quoteIdentifier(this.config.tableName, 'tableName');
         const idCol = SqlSanitizer.quoteIdentifier(this.config.idColumn || 'id', 'idColumn');
-        
-        // Optimize: Only count total rows on the first page or if explicitly requested (#1M)
-        const countExpr = totalCountExpr(options.skipTotalCount, page);
 
         if (options.cursor) {
             whereClauses.push(`${idCol} > $${paramIdx}`);
@@ -381,12 +456,20 @@ export class TrigramSearchEngine {
 
         const where = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
 
+        // (#C5) No COUNT(*) by default -- hasNext comes from the limit+1 probe below.
+        const countExpr = totalCountExpr(options.skipTotalCount);
+        const selectExtra = countExpr ? `, ${countExpr}` : '';
+
+        const limitClause = buildLimitClause(limit, skip, paramIdx);
+        params.push(...limitClause.params);
+        paramIdx = limitClause.nextIdx;
+
         const sql = `
-            SELECT *, ${countExpr}
+            SELECT * ${selectExtra}
             FROM ${table}
             ${where}
             ORDER BY ${idCol} ASC
-            LIMIT ${limit} OFFSET ${skip}
+            ${limitClause.clause}
         `;
 
         const startDb = Date.now();
@@ -444,9 +527,10 @@ export class TrigramSearchEngine {
                 .join(' OR ');
 
             const table = SqlSanitizer.quoteIdentifier(this.config.tableName, 'tableName');
-            
-            // Optimize: Only count total rows on the first page or if explicitly requested (#1M)
-            const countExpr = totalCountExpr(options.skipTotalCount, page);
+
+            // (#C5) No COUNT(*) by default -- hasNext comes from the limit+1 probe below.
+            const countExpr = totalCountExpr(options.skipTotalCount);
+            const selectExtra = countExpr ? `, ${countExpr}` : '';
 
             // Using distance operator <-> for GiST KNN ordering.
             // Since LEAST is not index-backed for multiple conditions natively,
@@ -456,31 +540,46 @@ export class TrigramSearchEngine {
                 ? `${SqlSanitizer.quoteIdentifier(this.config.searchColumns[0])} <-> $1 ASC`
                 : `${SqlSanitizer.quoteIdentifier(this.config.searchColumns[0])} <-> $1 ASC`; // Defaults to the first search column for GIST KNN
 
+            const limitClause = buildLimitClause(limit, skip, paramIdx);
+            params.push(...limitClause.params);
+            paramIdx = limitClause.nextIdx;
+
             const sql = `
-                SELECT *, 
-                       ${maxSimScore} as relevance,
-                       ${countExpr}
+                SELECT *,
+                       ${maxSimScore} as relevance
+                       ${selectExtra}
                 FROM ${table}
                 WHERE (${filterClause}) ${where}
                 ORDER BY ${distanceOrder}
-                LIMIT ${limit} OFFSET ${skip}
+                ${limitClause.clause}
             `;
 
+            const startDb = Date.now();
             const rows = await tx.query<Record<string, unknown>>(sql, params as unknown[], { signal: options.abortSignal });
+            this.metrics.recordDbLatency(Date.now() - startDb);
             return mapRowsToResult<T>(rows, page, limit);
         }, { signal: options.abortSignal });
     }
 
 
     private generateCacheKey(query: string, options: SearchOptions): string {
-        const { language = 'en', page = 1, limit = this.config.defaultLimit!, filters = {} } = options;
+        const { language = 'en', page = 1, limit = this.config.defaultLimit!, filters = {}, cursor, skipTotalCount } = options;
         const filterStr = JSON.stringify(
             Object.keys(filters).sort().reduce((acc, k) => {
                 acc[k] = (filters as Record<string, unknown>)[k];
                 return acc;
             }, {} as Record<string, unknown>)
         );
-        return `ss:${this.config.tableName}:${query}:${language}:${page}:${limit}:${filterStr}`;
+        const columnsStr = this.config.searchColumns.join(',');
+        const cursorStr = cursor === undefined || cursor === null ? '' : String(cursor);
+        const skipTotalStr = skipTotalCount === undefined ? 'u' : String(skipTotalCount);
+
+        // v2: includes cursor/tier/skipTotalCount/searchColumns to avoid cross-contamination
+        // between requests that previously collapsed onto the same key (#B1).
+        const raw = `ss:v2:${this.config.tableName}:${this.config.tier}:${columnsStr}:${query}:${language}:${page}:${limit}:${cursorStr}:${skipTotalStr}:${filterStr}`;
+
+        if (raw.length <= 200) return raw;
+        return `ss:v2:h:${this.config.tableName}:${createHash('sha1').update(raw).digest('hex')}`;
     }
 
 

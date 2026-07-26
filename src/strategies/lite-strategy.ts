@@ -1,7 +1,8 @@
-import { DatabaseAdapter, SearchResult } from '../adapters/base-adapter';
+import { DatabaseAdapter, SearchResult, isAbortError } from '../adapters/base-adapter';
 import { SearchOptions, TrigramEngineConfig } from '../engines/trigram-engine';
 import { SqlSanitizer } from '../core/sql-sanitizer';
-import { mapRowsToResult, buildFilterClauses, totalCountExpr } from '../core/result-mapper';
+import { mapRowsToResult, buildFilterClauses, totalCountExpr, buildLimitClause } from '../core/result-mapper';
+import { MetricsCollector } from '../core/metrics-collector';
 
 /**
  * LiteStrategy — Simple ILIKE search with no special PostgreSQL extensions required.
@@ -10,7 +11,8 @@ import { mapRowsToResult, buildFilterClauses, totalCountExpr } from '../core/res
 export class LiteStrategy {
     constructor(
         private adapter: DatabaseAdapter,
-        private config: TrigramEngineConfig
+        private config: TrigramEngineConfig,
+        private metrics?: MetricsCollector,
     ) {}
 
     /**
@@ -55,23 +57,30 @@ export class LiteStrategy {
 
             const where = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
             const table = SqlSanitizer.quoteIdentifier(this.config.tableName, 'tableName');
-            
-            // Optimize: Only count total rows on the first page or if explicitly requested (#1M)
-            const countExpr = totalCountExpr(options.skipTotalCount, page);
+
+            // (#C5) No COUNT(*) by default -- hasNext comes from the limit+1 probe below.
+            const countExpr = totalCountExpr(options.skipTotalCount);
+            const selectExtra = countExpr ? `, ${countExpr}` : '';
+
+            const limitClause = buildLimitClause(limit, skip, paramIdx);
+            params.push(...limitClause.params);
+            paramIdx = limitClause.nextIdx;
 
             const sql = `
-                SELECT *, ${countExpr} 
+                SELECT * ${selectExtra}
                 FROM ${table}
                 ${where}
                 ORDER BY ${idCol} ASC
-                LIMIT ${limit} OFFSET ${skip}
+                ${limitClause.clause}
             `;
 
+            const startDb = Date.now();
             const rows = await this.adapter.query<Record<string, unknown>>(sql, params as unknown[], { signal: options.abortSignal });
+            this.metrics?.recordDbLatency(Date.now() - startDb);
             return mapRowsToResult<T>(rows, page, limit);
         } catch (err: unknown) {
             const error = err as Error;
-            if (error.name === 'AbortError' || error.message === 'AbortError') throw err;
+            if (isAbortError(err)) throw err;
             throw new Error(`LiteStrategy search failed: ${error.message}`);
         }
     }

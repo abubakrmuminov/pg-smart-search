@@ -95,8 +95,8 @@ CREATE INDEX IF NOT EXISTS idx_${table}_vector ON ${table} USING hnsw (embedding
             const vectorCol = 'search_vector';
             sql = `
 -- Turbo Mode: Pre-computed search vector (Stored Generated Column)
-ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${vectorCol} tsvector 
-GENERATED ALWAYS AS (to_tsvector('english', ${searchCols.join(" || ' ' || ")})) STORED;
+ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${vectorCol} tsvector
+GENERATED ALWAYS AS (to_tsvector('english', ${searchCols.map((c: string) => `coalesce(${c}, '')`).join(" || ' ' || ")})) STORED;
 
 CREATE INDEX IF NOT EXISTS idx_${table}_${vectorCol} ON ${table} USING GIN (${vectorCol});
             ` + (sql || '');

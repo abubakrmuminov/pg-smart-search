@@ -50,6 +50,26 @@ describe('MemoryCacheProvider', () => {
         expect(await lruCache.get('second')).toBeDefined();
         expect(await lruCache.get('newest')).toBeDefined();
     });
+
+    it('does not leak mutations of a returned object back into the cache (#B2)', async () => {
+        const original = { data: [{ id: 1 }], metadata: {} as Record<string, unknown> };
+        await cache.set('mutable', original, 60);
+
+        const first = await cache.get<typeof original>('mutable');
+        first!.metadata.correctedFrom = 'oops'; // simulate hybridSearch mutating a cached result
+        first!.data.push({ id: 2 });
+
+        const second = await cache.get<typeof original>('mutable');
+        expect(second).toEqual({ data: [{ id: 1 }], metadata: {} });
+    });
+
+    it('does not leak mutations of the input object made after set() (#B2)', async () => {
+        const original = { data: [{ id: 1 }] };
+        await cache.set('mutable2', original, 60);
+        original.data.push({ id: 999 });
+
+        expect(await cache.get('mutable2')).toEqual({ data: [{ id: 1 }] });
+    });
 });
 
 describe('RedisCacheProvider', () => {

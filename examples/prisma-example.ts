@@ -53,7 +53,9 @@ async function main() {
     // (Because findMany uses IN(), the database might return them in a different order)
     const orderedProducts = resultIds.map(id => products.find(p => p.id === id)).filter(Boolean);
 
-    console.log(`Found ${searchResults.pagination.total} products.`);
+    // pagination.total is only computed when skipTotalCount: false is passed explicitly
+    // (it's an expensive COUNT(*) OVER()) -- by default just use data.length/hasNext.
+    console.log(`Found ${searchResults.data.length} products on this page (more: ${searchResults.pagination.hasNext}).`);
     console.dir(orderedProducts, { depth: null });
 }
 

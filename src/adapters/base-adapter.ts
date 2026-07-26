@@ -2,6 +2,16 @@
 export type SearchMetadata = Record<string, unknown>;
 
 /**
+ * Recognizes both client-side aborts (AbortController/AbortSignal) and PostgreSQL's own
+ * "query_canceled" error (57014, raised via pg_cancel_backend). Strategies must check both:
+ * a real cancellation from the DB does not carry name/message === 'AbortError' on its own (#B12).
+ */
+export function isAbortError(err: unknown): boolean {
+    const e = err as { code?: string; name?: string; message?: string } | undefined | null;
+    return e?.code === '57014' || e?.name === 'AbortError' || e?.message === 'AbortError';
+}
+
+/**
  * Paginated search result returned by all search strategies.
  * @template T - The shape of each result row
  */
@@ -10,8 +20,14 @@ export interface SearchResult<T = Record<string, unknown>> {
     pagination: {
         page: number;
         limit: number;
-        total: number;
-        totalPages: number;
+        /**
+         * Exact total match count. Only computed (via a COUNT(*) OVER() window function)
+         * when the caller explicitly passes `skipTotalCount: false` -- by default this is
+         * `undefined` and `hasNext` is instead derived from a cheap limit+1 row probe,
+         * avoiding materializing every matching row just to paginate (#C5).
+         */
+        total?: number;
+        totalPages?: number;
         hasNext: boolean;
         hasPrev: boolean;
     };

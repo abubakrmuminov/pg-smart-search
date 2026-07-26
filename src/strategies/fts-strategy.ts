@@ -1,8 +1,8 @@
-import { DatabaseAdapter, SearchResult } from '../adapters/base-adapter';
+import { DatabaseAdapter, SearchResult, isAbortError } from '../adapters/base-adapter';
 import { SearchOptions, TrigramEngineConfig } from '../engines/trigram-engine';
 import { SqlSanitizer } from '../core/sql-sanitizer';
-import { mapRowsToResult, buildFilterClauses, totalCountExpr } from '../core/result-mapper';
-
+import { mapRowsToResult, buildFilterClauses, totalCountExpr, assertCursorSupported, buildLimitClause } from '../core/result-mapper';
+import { MetricsCollector } from '../core/metrics-collector';
 
 /**
  * FTSStrategy — Full-text search using PostgreSQL's tsvector/tsquery.
@@ -12,7 +12,8 @@ import { mapRowsToResult, buildFilterClauses, totalCountExpr } from '../core/res
 export class FTSStrategy {
     constructor(
         private adapter: DatabaseAdapter,
-        private config: TrigramEngineConfig
+        private config: TrigramEngineConfig,
+        private metrics?: MetricsCollector,
     ) {}
 
     /**
@@ -22,8 +23,13 @@ export class FTSStrategy {
      * @param options - Search options (pagination, filters, language, abortSignal)
      */
     async search<T>(normalized: string, options: SearchOptions): Promise<SearchResult<T>> {
+        // Keyset pagination requires WHERE id > cursor to line up with ORDER BY id; this
+        // strategy orders by relevance, so a cursor here would silently overlap/drop rows
+        // instead of paginating correctly (#B10).
+        assertCursorSupported(options.cursor, 'FTSStrategy');
+
         const { page = 1, limit = 20, filters = {} } = options;
-        const skip = options.cursor ? 0 : (page - 1) * limit;
+        const skip = (page - 1) * limit;
 
         // Validate language via sanitizer (#3, #10)
         const language = SqlSanitizer.validateLanguage(options.language);
@@ -44,13 +50,6 @@ export class FTSStrategy {
                 paramIdx++;
             }
 
-            const idCol = SqlSanitizer.quoteIdentifier(this.config.idColumn || 'id', 'idColumn');
-            if (options.cursor) {
-                whereClauses.push(`${idCol} > $${paramIdx}`);
-                params.push(options.cursor);
-                paramIdx++;
-            }
-
             const where = whereClauses.length > 0 ? `AND ${whereClauses.join(' AND ')}` : '';
 
         // language is validated above — safe to embed as identifier
@@ -59,32 +58,41 @@ export class FTSStrategy {
 
         // searchTarget: use pre-computed column or build on the fly
         // Language name validated above — safe to embed
+        // coalesce(...,'') so a NULL in any single search column doesn't null out the
+        // whole concatenated tsvector and make the row unmatchable (#B7).
         const searchTarget = this.config.ftsColumn
             ? SqlSanitizer.quoteIdentifier(this.config.ftsColumn)
             : this.config.searchColumns
-                .map(col => `to_tsvector('${language}', ${SqlSanitizer.quoteIdentifier(col)})`)
+                .map(col => `to_tsvector('${language}', coalesce(${SqlSanitizer.quoteIdentifier(col)}, ''))`)
                 .join(' || ');
 
         const table = SqlSanitizer.quoteIdentifier(this.config.tableName, 'tableName');
-        
-        // Optimize: Only count total rows on the first page or if explicitly requested (#1M)
-        const countExpr = totalCountExpr(options.skipTotalCount, page);
+
+        // (#C5) No COUNT(*) by default -- hasNext comes from the limit+1 probe below.
+        const countExpr = totalCountExpr(options.skipTotalCount);
+        const selectExtra = countExpr ? `, ${countExpr}` : '';
+
+        const limitClause = buildLimitClause(limit, skip, paramIdx);
+        params.push(...limitClause.params);
+        paramIdx = limitClause.nextIdx;
 
         const sql = `
-            SELECT *, 
-                   ts_rank(${searchTarget}, ${tsquery}, 32) as relevance,
-                   ${countExpr}
+            SELECT *,
+                   ts_rank(${searchTarget}, ${tsquery}, 32) as relevance
+                   ${selectExtra}
             FROM ${table}
             WHERE (${searchTarget}) @@ ${tsquery} ${where}
             ORDER BY relevance DESC
-            LIMIT ${limit} OFFSET ${skip}
+            ${limitClause.clause}
         `;
 
+            const startDb = Date.now();
             const rows = await this.adapter.query<Record<string, unknown>>(sql, params as unknown[], { signal: options.abortSignal });
+            this.metrics?.recordDbLatency(Date.now() - startDb);
             return mapRowsToResult<T>(rows, page, limit);
         } catch (err: unknown) {
             const error = err as Error;
-            if (error.name === 'AbortError' || error.message === 'AbortError') throw err;
+            if (isAbortError(err)) throw err;
             throw new Error(`FTSStrategy search failed: ${error.message}`);
         }
     }

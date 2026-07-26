@@ -1,8 +1,9 @@
-import { DatabaseAdapter, SearchResult } from '../adapters/base-adapter';
+import { DatabaseAdapter, SearchResult, isAbortError } from '../adapters/base-adapter';
 import { SearchOptions, TrigramEngineConfig } from '../engines/trigram-engine';
 import { ThresholdCalculator } from '../core/threshold-calculator';
 import { SqlSanitizer } from '../core/sql-sanitizer';
-import { mapRowsToResult, buildFilterClauses, totalCountExpr } from '../core/result-mapper';
+import { mapRowsToResult, buildFilterClauses, totalCountExpr, assertCursorSupported, buildLimitClause } from '../core/result-mapper';
+import { MetricsCollector } from '../core/metrics-collector';
 
 /**
  * AdvancedStrategy — High-performance similarity search using pg_trgm word_similarity.
@@ -11,7 +12,8 @@ import { mapRowsToResult, buildFilterClauses, totalCountExpr } from '../core/res
 export class AdvancedStrategy {
     constructor(
         private adapter: DatabaseAdapter,
-        private config: TrigramEngineConfig
+        private config: TrigramEngineConfig,
+        private metrics?: MetricsCollector,
     ) {}
 
     /**
@@ -21,9 +23,13 @@ export class AdvancedStrategy {
      * @param options - Search options (pagination, filters, language, abortSignal)
      */
     async search<T>(normalized: string, options: SearchOptions): Promise<SearchResult<T>> {
+        // This tier always sorts by relevance, so a cursor (which requires WHERE id >
+        // cursor to line up with ORDER BY id) would silently overlap/drop rows (#B10).
+        assertCursorSupported(options.cursor, 'AdvancedStrategy');
+
         const { page = 1, limit = 20, filters = {} } = options;
         const threshold = ThresholdCalculator.calculate(normalized);
-        const skip = options.cursor ? 0 : (page - 1) * limit;
+        const skip = (page - 1) * limit;
 
         try {
             return await this.adapter.transaction(async (tx) => {
@@ -48,13 +54,6 @@ export class AdvancedStrategy {
                     paramIdx++;
                 }
 
-                const idCol = SqlSanitizer.quoteIdentifier(this.config.idColumn || 'id', 'idColumn');
-                if (options.cursor) {
-                    filterClauses.push(`${idCol} > $${paramIdx}`);
-                    params.push(options.cursor);
-                    paramIdx++;
-                }
-
                 const where = filterClauses.length > 0 ? `AND ${filterClauses.join(' AND ')}` : '';
 
                 // $1 = query — parameterized (#4)
@@ -73,28 +72,36 @@ export class AdvancedStrategy {
 
                 const table = SqlSanitizer.quoteIdentifier(this.config.tableName, 'tableName');
 
-                const countExpr = totalCountExpr(options.skipTotalCount, page);
+                // (#C5) No COUNT(*) by default -- hasNext comes from the limit+1 probe below.
+                const countExpr = totalCountExpr(options.skipTotalCount);
+                const selectExtra = countExpr ? `, ${countExpr}` : '';
+
+                const limitClause = buildLimitClause(limit, skip, paramIdx);
+                params.push(...limitClause.params);
+                paramIdx = limitClause.nextIdx;
 
                 const sql = `
                     WITH search_results AS (
-                        SELECT *, 
+                        SELECT *,
                                ${relevanceScore} as relevance
                         FROM ${table}
                         WHERE (${filterClause}) ${where}
                     )
-                    SELECT *, ${countExpr}
+                    SELECT * ${selectExtra}
                     FROM search_results
                     ORDER BY relevance DESC
-                    LIMIT ${limit} OFFSET ${skip}
+                    ${limitClause.clause}
                 `;
 
                 // Pass signal to tx.query (#16)
+                const startDb = Date.now();
                 const rows = await tx.query<Record<string, unknown>>(sql, params as unknown[], { signal: options.abortSignal });
+                this.metrics?.recordDbLatency(Date.now() - startDb);
                 return mapRowsToResult<T>(rows, page, limit);
             }, { signal: options.abortSignal });
         } catch (err: unknown) {
             const error = err as Error;
-            if (error.name === 'AbortError' || error.message === 'AbortError') throw err;
+            if (isAbortError(err)) throw err;
             throw new Error(`AdvancedStrategy search failed: ${error.message}`);
         }
     }

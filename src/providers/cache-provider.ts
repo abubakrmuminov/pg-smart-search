@@ -53,8 +53,11 @@ export class MemoryCacheProvider implements CacheProvider {
         // Refresh entry position for basic LRU behavior in Map
         this.cache.delete(key);
         this.cache.set(key, item);
-        
-        return item.value as T;
+
+        // Clone on read (#B2): callers must not be able to mutate the cached
+        // entry in place (e.g. hybridSearch attaching results.metadata),
+        // which would silently corrupt what every other reader gets back.
+        return structuredClone(item.value) as T;
     }
 
     async set<T>(key: string, value: T, ttlSeconds = 60): Promise<void> {
@@ -64,8 +67,10 @@ export class MemoryCacheProvider implements CacheProvider {
             if (firstKey !== undefined) this.cache.delete(firstKey);
         }
 
+        // Clone on write too, so later mutation of the caller's object
+        // (before/after this call returns) can't leak into the cache.
         this.cache.set(key, {
-            value,
+            value: structuredClone(value),
             expires: Date.now() + ttlSeconds * 1000,
         });
     }

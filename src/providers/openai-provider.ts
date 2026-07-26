@@ -1,5 +1,6 @@
 import { VectorProvider } from './vector-provider';
 import { withApiReliability } from '../core/api-utils';
+import { SDK_VERSION } from '../core/version';
 import PQueue from 'p-queue';
 
 /** OpenAI Embeddings API response shape */
@@ -42,8 +43,8 @@ export class OpenAIProvider implements VectorProvider {
                 headers: {
                     'Content-Type': 'application/json',
                     'Authorization': `Bearer ${this.apiKey}`,
-                    'X-SDK-Version': '1.4.0',
-                    'User-Agent': 'pg-smart-search/1.4.0'
+                    'X-SDK-Version': SDK_VERSION,
+                    'User-Agent': `pg-smart-search/${SDK_VERSION}`
                 },
                 body: JSON.stringify({ input: text, model: this.model }),
                 signal,

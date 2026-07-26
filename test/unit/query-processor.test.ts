@@ -80,5 +80,22 @@ describe('QueryProcessor', () => {
         it('accepts query with digits', () => {
             expect(QueryProcessor.validate('42').valid).toBe(true);
         });
+
+        it('rejects a query longer than the default max length (#C9)', () => {
+            const huge = 'a'.repeat(300);
+            const result = QueryProcessor.validate(huge);
+            expect(result.valid).toBe(false);
+            expect(result.reason).toBe('too_long');
+        });
+
+        it('accepts a query right at the default max length boundary (#C9)', () => {
+            const exact = 'a'.repeat(256);
+            expect(QueryProcessor.validate(exact).valid).toBe(true);
+        });
+
+        it('respects a custom maxLength override (#C9)', () => {
+            expect(QueryProcessor.validate('hello world', 5).valid).toBe(false);
+            expect(QueryProcessor.validate('hi', 5).valid).toBe(true);
+        });
     });
 });
