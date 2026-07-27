@@ -32,7 +32,7 @@ async function init() {
         choices: [
             { name: 'LITE', message: pc.green('LITE') + pc.dim('     - Small datasets (<100k), no special indices needed.') },
             { name: 'STANDARD', message: pc.yellow('STANDARD') + pc.dim(' - Medium datasets (100k - 1M), uses Trigrams + GIN.') },
-            { name: 'ADVANCED', message: pc.red('ADVANCED') + pc.dim(' - Large datasets (>1M), uses RUM indices and normalization.') },
+            { name: 'ADVANCED', message: pc.red('ADVANCED') + pc.dim(' - Large datasets (>1M), uses GIN Trigram index, word_similarity ranking.') },
             { name: 'VECTOR', message: pc.magenta('VECTOR') + pc.dim('   - Semantic search via pgvector (AI-powered).') }
         ]
     });
@@ -117,9 +117,11 @@ ${searchCols.map((col: string) => `CREATE INDEX IF NOT EXISTS idx_${table}_${col
             break;
         case 'ADVANCED':
             sql += `
+-- ADVANCED tier: GIN trigram index for fast pre-filter via pg_trgm operators (%, <->).
+-- Postgres has no index type that can serve word_similarity ORDER BY directly;
+-- the engine fetches candidates through the GIN pre-filter and ranks in memory.
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
-CREATE EXTENSION IF NOT EXISTS rum; 
-${searchCols.map((col: string) => `CREATE INDEX IF NOT EXISTS idx_${table}_${col}_rum ON ${table} USING RUM (${col} rum_trgm_ops);`).join('\n')}
+${searchCols.map((col: string) => `CREATE INDEX IF NOT EXISTS idx_${table}_${col}_trgm ON ${table} USING GIN (${col} gin_trgm_ops);`).join('\n')}
             `;
             break;
     }
