@@ -1,5 +1,5 @@
 import { VectorProvider } from './vector-provider';
-import { withApiReliability } from '../core/api-utils';
+import { withApiReliability, throwApiError } from '../core/api-utils';
 import { SDK_VERSION } from '../core/version';
 import PQueue from 'p-queue';
 
@@ -51,8 +51,7 @@ export class OpenAIProvider implements VectorProvider {
             });
 
             if (!response.ok) {
-                const error = await response.json() as { error?: { message?: string } };
-                throw new Error(`OpenAI API error: ${error.error?.message || response.statusText}`);
+                await throwApiError(response, 'OpenAI');
             }
 
             const result = await response.json() as OpenAIEmbeddingResponse;

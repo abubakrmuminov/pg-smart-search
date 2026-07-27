@@ -1,4 +1,5 @@
-import { mapRowsToResult, totalCountExpr, buildLimitClause, assertCursorSupported, UnsupportedCursorError } from '../../src/core/result-mapper';
+import { mapRowsToResult, totalCountExpr, buildLimitClause, assertCursorSupported, UnsupportedCursorError, buildFilterClauses } from '../../src/core/result-mapper';
+import { SqlInjectionError } from '../../src/core/sql-sanitizer';
 
 describe('mapRowsToResult — limit+1 probe (#C5)', () => {
     it('derives hasNext=true and trims the probe row when limit+1 rows come back', () => {
@@ -64,5 +65,138 @@ describe('assertCursorSupported (#B10)', () => {
     it('does not throw when cursor is undefined or null', () => {
         expect(() => assertCursorSupported(undefined, 'SomeStrategy')).not.toThrow();
         expect(() => assertCursorSupported(null, 'SomeStrategy')).not.toThrow();
+    });
+});
+
+describe('buildFilterClauses (#E2)', () => {
+    describe('backward-compat scalar equality', () => {
+        it('builds "= $n" clauses for plain scalars', () => {
+            const { clauses, params, nextIdx } = buildFilterClauses(
+                { status: 'active', age: 30, verified: true },
+                1,
+            );
+            expect(clauses).toEqual(['"status" = $1', '"age" = $2', '"verified" = $3']);
+            expect(params).toEqual(['active', 30, true]);
+            expect(nextIdx).toBe(4);
+        });
+
+        it('skips undefined and null values', () => {
+            const { clauses, params, nextIdx } = buildFilterClauses(
+                { a: 'x', b: undefined, c: null },
+                1,
+            );
+            expect(clauses).toEqual(['"a" = $1']);
+            expect(params).toEqual(['x']);
+            expect(nextIdx).toBe(2);
+        });
+
+        it('continues param indexing from the given startIdx', () => {
+            const { clauses, nextIdx } = buildFilterClauses({ status: 'active' }, 5);
+            expect(clauses).toEqual(['"status" = $5']);
+            expect(nextIdx).toBe(6);
+        });
+    });
+
+    describe('Date values', () => {
+        it('binds a plain Date scalar as a real Date object, not a stringified form', () => {
+            const date = new Date('2024-01-01T00:00:00.000Z');
+            const { clauses, params } = buildFilterClauses({ createdAt: date }, 1);
+            expect(clauses).toEqual(['"createdAt" = $1']);
+            expect(params[0]).toBe(date);
+            expect(params[0]).toBeInstanceOf(Date);
+        });
+
+        it('binds a Date used inside an operator condition as a real Date object', () => {
+            const date = new Date('2024-06-15T12:00:00.000Z');
+            const { clauses, params } = buildFilterClauses({ createdAt: { gte: date } }, 1);
+            expect(clauses).toEqual(['"createdAt" >= $1']);
+            expect(params[0]).toBe(date);
+            expect(params[0]).toBeInstanceOf(Date);
+        });
+    });
+
+    describe('operator conditions', () => {
+        it('supports eq', () => {
+            const { clauses, params } = buildFilterClauses({ status: { eq: 'active' } }, 1);
+            expect(clauses).toEqual(['"status" = $1']);
+            expect(params).toEqual(['active']);
+        });
+
+        it('supports ne', () => {
+            const { clauses, params } = buildFilterClauses({ status: { ne: 'archived' } }, 1);
+            expect(clauses).toEqual(['"status" <> $1']);
+            expect(params).toEqual(['archived']);
+        });
+
+        it('supports gt/gte/lt/lte', () => {
+            const { clauses, params, nextIdx } = buildFilterClauses(
+                { age: { gt: 18 }, score: { gte: 50 }, rank: { lt: 10 }, weight: { lte: 99 } },
+                1,
+            );
+            expect(clauses).toEqual([
+                '"age" > $1',
+                '"score" >= $2',
+                '"rank" < $3',
+                '"weight" <= $4',
+            ]);
+            expect(params).toEqual([18, 50, 10, 99]);
+            expect(nextIdx).toBe(5);
+        });
+
+        it('combines multiple operators on one field into ANDable clauses', () => {
+            const { clauses, params, nextIdx } = buildFilterClauses(
+                { age: { gte: 18, lte: 65 } },
+                1,
+            );
+            expect(clauses).toEqual(['"age" >= $1', '"age" <= $2']);
+            expect(params).toEqual([18, 65]);
+            expect(nextIdx).toBe(3);
+        });
+
+        it('supports between', () => {
+            const { clauses, params, nextIdx } = buildFilterClauses(
+                { age: { between: [18, 65] } },
+                1,
+            );
+            expect(clauses).toEqual(['"age" BETWEEN $1 AND $2']);
+            expect(params).toEqual([18, 65]);
+            expect(nextIdx).toBe(3);
+        });
+
+        it('supports in with an array of values, binding the array as a single param', () => {
+            const { clauses, params, nextIdx } = buildFilterClauses(
+                { status: { in: ['active', 'pending'] } },
+                1,
+            );
+            expect(clauses).toEqual(['"status" = ANY($1)']);
+            expect(params).toEqual([['active', 'pending']]);
+            expect(nextIdx).toBe(2);
+            // never inline array values into the SQL string
+            expect(clauses[0]).not.toContain('active');
+        });
+
+        it('mixes plain scalar filters and operator filters in the same call', () => {
+            const { clauses, params, nextIdx } = buildFilterClauses(
+                { status: 'active', age: { gte: 18 }, tags: { in: ['a', 'b'] } },
+                1,
+            );
+            expect(clauses).toEqual(['"status" = $1', '"age" >= $2', '"tags" = ANY($3)']);
+            expect(params).toEqual(['active', 18, ['a', 'b']]);
+            expect(nextIdx).toBe(4);
+        });
+    });
+
+    describe('filter key validation', () => {
+        it('throws SqlInjectionError for an invalid filter key', () => {
+            expect(() =>
+                buildFilterClauses({ "'; DROP TABLE articles--": 'value' }, 1),
+            ).toThrow(SqlInjectionError);
+        });
+
+        it('throws SqlInjectionError for an invalid filter key used with an operator condition', () => {
+            expect(() =>
+                buildFilterClauses({ "bad col": { gte: 1 } }, 1),
+            ).toThrow(SqlInjectionError);
+        });
     });
 });

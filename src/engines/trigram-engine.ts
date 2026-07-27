@@ -10,7 +10,7 @@ import { FTSStrategy } from '../strategies/fts-strategy';
 import { VectorProvider } from '../providers/vector-provider';
 import { CacheProvider } from '../providers/cache-provider';
 import { MetricsCollector } from '../core/metrics-collector';
-import { mapRowsToResult, buildFilterClauses, totalCountExpr, buildLimitClause } from '../core/result-mapper';
+import { mapRowsToResult, buildFilterClauses, totalCountExpr, buildLimitClause, FilterMap } from '../core/result-mapper';
 
 export { SqlInjectionError };
 
@@ -77,7 +77,7 @@ export interface SearchOptions {
     language?: string;
     page?: number;
     limit?: number;
-    filters?: Record<string, unknown>;
+    filters?: FilterMap;
     /** Optional cursor (last seen ID) for keyset pagination (bypasses OFFSET) */
     cursor?: unknown;
     /** External signal to cancel the search */

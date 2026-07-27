@@ -80,9 +80,59 @@ export function buildLimitClause(
     };
 }
 
-/** Builds parameterized WHERE clauses from a filters object. */
+/** Plain values a filter can compare against. Dates are bound as real `Date` objects, never stringified. */
+export type FilterScalar = string | number | boolean | Date;
+
+/**
+ * Operator-object form of a filter value, for anything beyond plain equality.
+ * Multiple operators may be combined on one condition (e.g. `{ gte: 18, lte: 65 }`
+ * produces two ANDed clauses) instead of forcing a separate range shape (#E2).
+ */
+export interface FilterCondition {
+    eq?: FilterScalar;
+    ne?: FilterScalar;
+    in?: FilterScalar[];
+    gt?: FilterScalar;
+    gte?: FilterScalar;
+    lt?: FilterScalar;
+    lte?: FilterScalar;
+    between?: [FilterScalar, FilterScalar];
+}
+
+/** A filter value: either a plain scalar (implicit equality) or an operator object. */
+export type FilterValue = FilterScalar | FilterCondition;
+
+/** A filters object as accepted by `buildFilterClauses`. `null`/`undefined` entries are skipped. */
+export type FilterMap = Record<string, FilterValue | null | undefined>;
+
+const FILTER_OPERATORS = ['eq', 'ne', 'in', 'gt', 'gte', 'lt', 'lte', 'between'] as const;
+
+function isFilterCondition(val: unknown): val is FilterCondition {
+    return (
+        typeof val === 'object' &&
+        val !== null &&
+        !(val instanceof Date) &&
+        !Array.isArray(val) &&
+        FILTER_OPERATORS.some((op) => op in (val as Record<string, unknown>))
+    );
+}
+
+/** Coerces a scalar filter value into a bindable param. Dates pass through as-is so the driver can serialize them. */
+function toBindValue(val: FilterScalar): unknown {
+    if (val instanceof Date) return val;
+    if (typeof val === 'boolean' || typeof val === 'number') return val;
+    return String(val);
+}
+
+/**
+ * Builds parameterized WHERE clauses from a filters object. Supports plain scalar
+ * equality (backward compatible) and, since #E2, typed operator objects for
+ * inequality/range/membership comparisons -- previously every value was forced through
+ * `String()` into an `=` clause, so a `Date` became its `.toString()` form and there was
+ * no way to express `IN`/`>`/`BETWEEN` at all.
+ */
 export function buildFilterClauses(
-    filters: Record<string, unknown>,
+    filters: FilterMap,
     startIdx: number,
 ): { clauses: string[]; params: unknown[]; nextIdx: number } {
     const clauses: string[] = [];
@@ -92,13 +142,62 @@ export function buildFilterClauses(
     for (const [key, val] of Object.entries(filters)) {
         if (val === undefined || val === null) continue;
         SqlSanitizer.validateIdentifier(key, `filter key "${key}"`);
-        clauses.push(`${SqlSanitizer.quoteIdentifier(key)} = $${idx}`);
-        if (typeof val === 'boolean' || typeof val === 'number') {
-            params.push(val);
-        } else {
-            params.push(String(val));
+        const column = SqlSanitizer.quoteIdentifier(key);
+
+        if (!isFilterCondition(val)) {
+            clauses.push(`${column} = $${idx}`);
+            params.push(toBindValue(val));
+            idx++;
+            continue;
         }
-        idx++;
+
+        for (const op of FILTER_OPERATORS) {
+            if (!(op in val) || val[op] === undefined) continue;
+            switch (op) {
+                case 'eq':
+                    clauses.push(`${column} = $${idx}`);
+                    params.push(toBindValue(val.eq as FilterScalar));
+                    idx++;
+                    break;
+                case 'ne':
+                    clauses.push(`${column} <> $${idx}`);
+                    params.push(toBindValue(val.ne as FilterScalar));
+                    idx++;
+                    break;
+                case 'gt':
+                    clauses.push(`${column} > $${idx}`);
+                    params.push(toBindValue(val.gt as FilterScalar));
+                    idx++;
+                    break;
+                case 'gte':
+                    clauses.push(`${column} >= $${idx}`);
+                    params.push(toBindValue(val.gte as FilterScalar));
+                    idx++;
+                    break;
+                case 'lt':
+                    clauses.push(`${column} < $${idx}`);
+                    params.push(toBindValue(val.lt as FilterScalar));
+                    idx++;
+                    break;
+                case 'lte':
+                    clauses.push(`${column} <= $${idx}`);
+                    params.push(toBindValue(val.lte as FilterScalar));
+                    idx++;
+                    break;
+                case 'in':
+                    clauses.push(`${column} = ANY($${idx})`);
+                    params.push((val.in as FilterScalar[]).map(toBindValue));
+                    idx++;
+                    break;
+                case 'between': {
+                    const [lo, hi] = val.between as [FilterScalar, FilterScalar];
+                    clauses.push(`${column} BETWEEN $${idx} AND $${idx + 1}`);
+                    params.push(toBindValue(lo), toBindValue(hi));
+                    idx += 2;
+                    break;
+                }
+            }
+        }
     }
 
     return { clauses, params, nextIdx: idx };

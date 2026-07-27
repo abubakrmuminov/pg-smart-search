@@ -133,6 +133,38 @@ describe('🚀 Integration: TrigramSearchEngine Live DB', () => {
         expect((result.data[0] as any).name).toBe('Wireless Headphones');
     });
 
+    it('typed filter operators (in/between) produce valid SQL and actually filter (#E2)', async () => {
+        // "Wireless Headphones" (id 1) is lang='en'. `in: ['ru']` must exclude it.
+        const excludedByIn = await engine.search({
+            query: 'Headphones',
+            limit: 10,
+            filters: { lang: { in: ['ru'] } },
+        });
+        expect(excludedByIn.data.length).toBe(0);
+
+        const includedByIn = await engine.search({
+            query: 'Headphones',
+            limit: 10,
+            filters: { lang: { in: ['en', 'ru'] } },
+        });
+        expect(includedByIn.data.length).toBe(1);
+
+        // Same query, but `between` on id excludes/includes row 1 depending on the range.
+        const excludedByBetween = await engine.search({
+            query: 'Headphones',
+            limit: 10,
+            filters: { id: { between: [2, 999] } },
+        });
+        expect(excludedByBetween.data.length).toBe(0);
+
+        const includedByBetween = await engine.search({
+            query: 'Headphones',
+            limit: 10,
+            filters: { id: { between: [1, 999] } },
+        });
+        expect(includedByBetween.data.length).toBe(1);
+    });
+
     it('handles keyset pagination cursor properly', async () => {
         const result1 = await engine.search({ query: '', limit: 2 });
         expect(result1.data.length).toBe(2);
