@@ -24,6 +24,7 @@
     "init": "ts-node src/cli/init.ts",
     "bench": "ts-node src/cli/bench.ts",
     "bench:real": "ts-node src/cli/bench-real.ts",
+    "bench:explain": "ts-node src/cli/bench-explain.ts",
     "bench:scalability": "ts-node src/cli/bench-scalability.ts",
     "db:seed": "ts-node src/cli/seed.ts",
     "bench:compose": "docker compose -f docker-compose.bench.yml up --build --abort-on-container-exit --attach bench",

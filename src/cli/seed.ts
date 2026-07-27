@@ -84,10 +84,17 @@ async function seed() {
         CREATE INDEX idx_hadiths_fts ON hadiths USING GIN(search_vector);
     `);
 
-    console.log('⚡ Creating GiST index (Trigram)...');
-    await pool.query(`
-        CREATE INDEX idx_hadiths_trgm_gist ON hadiths USING GIST(text gist_trgm_ops);
-    `);
+    const indexType = (process.env.TRIGRAM_INDEX_TYPE || 'GIN').toUpperCase();
+    console.log(`⚡ Creating ${indexType} index (Trigram)...`);
+    if (indexType === 'GIST') {
+        await pool.query(`
+            CREATE INDEX idx_hadiths_trgm_gist ON hadiths USING GIST(text gist_trgm_ops);
+        `);
+    } else {
+        await pool.query(`
+            CREATE INDEX idx_hadiths_trgm_gin ON hadiths USING GIN(text gin_trgm_ops);
+        `);
+    }
 
     console.log('🧹 Optimizing database (VACUUM ANALYZE)...');
     await pool.query('VACUUM ANALYZE hadiths;');

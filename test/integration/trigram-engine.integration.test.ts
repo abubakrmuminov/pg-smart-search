@@ -166,13 +166,24 @@ describe('🚀 Integration: TrigramSearchEngine Live DB', () => {
     });
 
     it('handles keyset pagination cursor properly', async () => {
-        const result1 = await engine.search({ query: '', limit: 2 });
+        // Insert dedicated rows so the pagination test is deterministic and
+        // independent from the shared seed data. The engine rejects empty queries,
+        // so we need a real, non-trivial search term here.
+        await pool.query(`
+            INSERT INTO test_products (name, description) VALUES
+            ('PaginationTest Alpha',  'pagination test item'),
+            ('PaginationTest Beta',   'pagination test item'),
+            ('PaginationTest Gamma',  'pagination test item'),
+            ('PaginationTest Delta',  'pagination test item')
+        `);
+
+        const result1 = await engine.search({ query: 'PaginationTest', limit: 2 });
         expect(result1.data.length).toBe(2);
-        
+
         const lastId = (result1.data[1] as any).id;
-        
-        const result2 = await engine.search({ query: '', limit: 2, cursor: lastId });
-        // Since id sequence guarantees id > lastId
+
+        const result2 = await engine.search({ query: 'PaginationTest', limit: 2, cursor: lastId });
+        // The second page must contain rows with id > lastId
         expect(result2.data.length).toBe(2);
         expect((result2.data[0] as any).id).toBeGreaterThan(lastId);
     });

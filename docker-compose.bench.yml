@@ -12,6 +12,7 @@ services:
     command: [
       "postgres", 
       "-c", "log_statement=none",
+      "-c", "max_connections=200",
       "-c", "maintenance_work_mem=512MB",
       "-c", "shared_buffers=512MB",
       "-c", "work_mem=64MB",
