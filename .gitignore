@@ -8,3 +8,4 @@ portal/
 # Benchmark data & logs
 *.csv
 bench-logs.txt
+chat
