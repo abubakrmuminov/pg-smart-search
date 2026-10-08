@@ -58,22 +58,16 @@ export class AdvancedStrategy {
             const where = filterClauses.length > 0 ? `AND ${filterClauses.join(' AND ')}` : '';
 
             // $1 = query — parameterized (#4)
+            // Use COALESCE to ensure NULL columns don't poison sum to NULL (#Turn8)
             const simScores = this.config.searchColumns
-                .map(col => `word_similarity($1, ${SqlSanitizer.quoteIdentifier(col)})`)
+                .map(col => `COALESCE(word_similarity($1, ${SqlSanitizer.quoteIdentifier(col)}), 0)`)
                 .join(' + ');
 
             const relevanceScore = `(${simScores}) / ${this.config.searchColumns.length}`;
 
-            // Index-accelerated candidate pre-filter. The `<%` operator's threshold comes
-            // from the session-wide GUC set in PgAdapter (permissive by design, #D1) --
-            // the exact per-query dynamic threshold is enforced below as a bind-parameter
-            // re-check instead of the old SET LOCAL inside a dedicated transaction
-            // (removes 3 round trips per search: BEGIN, SET LOCAL, COMMIT).
-            const filterClause = this.config.searchColumns
-                .map(col => {
-                    const quoted = SqlSanitizer.quoteIdentifier(col);
-                    return `(${quoted} ILIKE '%' || $1 || '%' OR $1 <% ${quoted})`;
-                })
+            // Index-accelerated candidate pre-filter using <% operator without redundant ILIKE branch.
+            const prefilter = this.config.searchColumns
+                .map(col => `$1 <% ${SqlSanitizer.quoteIdentifier(col)}`)
                 .join(' OR ');
 
             const table = SqlSanitizer.quoteIdentifier(this.config.tableName, 'tableName');
@@ -90,25 +84,26 @@ export class AdvancedStrategy {
             params.push(threshold);
             paramIdx++;
 
-            // (#D4) Flattened out of a WITH-CTE: modern Postgres (12+) inlines a
-            // single-reference, non-recursive CTE like the old one anyway, so this isn't
-            // a behavior change, just one less layer for the planner (and the reader) to
-            // see through. The fundamental cost -- computing relevance for every row that
-            // passes the WHERE filter, then sorting -- is unavoidable without a real
-            // ordering-capable index (see class-level note on RUM above).
+            // Materialized CTE guarantees relevance is computed only once per candidate row
+            // and not re-evaluated during ORDER BY or filtering.
             const sql = `
-                SELECT *,
-                       ${relevanceScore} as relevance
-                       ${selectExtra}
-                FROM ${table}
-                WHERE (${filterClause}) ${where}
-                  AND ${relevanceScore} >= $${thresholdIdx}
+                WITH candidates AS MATERIALIZED (
+                    SELECT t.*, ${relevanceScore} AS relevance
+                    FROM ${table} t
+                    WHERE (${prefilter}) ${where}
+                )
+                SELECT * ${selectExtra}
+                FROM candidates
+                WHERE relevance >= $${thresholdIdx}
                 ORDER BY relevance DESC
                 ${limitClause.clause}
             `;
 
             const startDb = Date.now();
-            const rows = await this.adapter.query<Record<string, unknown>>(sql, params as unknown[], { signal: options.abortSignal });
+            const rows = await this.adapter.query<Record<string, unknown>>(sql, params as unknown[], {
+                signal: options.abortSignal,
+                settings: { 'pg_trgm.word_similarity_threshold': String(threshold) },
+            });
             this.metrics?.recordDbLatency(Date.now() - startDb);
             return mapRowsToResult<T>(rows, page, limit);
         } catch (err: unknown) {
