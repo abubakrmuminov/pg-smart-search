@@ -135,7 +135,7 @@ async function runProfessionalBench() {
         
         console.log(pc.yellow(`Phase 2: Measuring Elite Throughput (Cached, Concurrency ${concurrency})...`));
         for (const q of queries) {
-            await hotEngine.search({ query: q });
+            await hotEngine.search({ query: q, limit: 20, skipTotalCount: true });
         }
         const hotRes = await runConcurrentBench(hotEngine, queries, concurrency, iterations);
         
