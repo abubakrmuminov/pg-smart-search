@@ -34,6 +34,15 @@ export interface SearchResult<T = Record<string, unknown>> {
     metadata?: SearchMetadata;
 }
 
+export interface QueryOptions {
+    signal?: AbortSignal;
+    /**
+     * Session GUCs the query needs (e.g. pg_trgm thresholds). Adapters MAY ignore this:
+     * strategies must stay correct without it (via re-check), just slower.
+     */
+    settings?: Record<string, string>;
+}
+
 /**
  * DatabaseAdapter — abstraction layer over any PostgreSQL client.
  * Implement this interface for your ORM/client of choice (pg, Prisma, Drizzle, Knex, etc.)
@@ -43,24 +52,24 @@ export interface DatabaseAdapter {
      * Executes a parameterized SQL query and returns result rows.
      * @param sql - The SQL query string (may contain $1, $2, ... placeholders)
      * @param params - Ordered parameter values for the placeholders
-     * @param options - Optional AbortSignal for query cancellation
+     * @param options - Optional query options (AbortSignal, session settings)
      */
     query<T = Record<string, unknown>>(
         sql: string,
         params?: unknown[],
-        options?: { signal?: AbortSignal },
+        options?: QueryOptions,
     ): Promise<T[]>;
 
     /**
      * Executes a parameterized SQL statement without returning rows.
      * @param sql - The SQL statement
      * @param params - Ordered parameter values
-     * @param options - Optional AbortSignal for query cancellation
+     * @param options - Optional query options (AbortSignal, session settings)
      */
     execute(
         sql: string,
         params?: unknown[],
-        options?: { signal?: AbortSignal },
+        options?: QueryOptions,
     ): Promise<void>;
 
     /**
@@ -72,4 +81,7 @@ export interface DatabaseAdapter {
         callback: (adapter: DatabaseAdapter) => Promise<T>,
         options?: { signal?: AbortSignal },
     ): Promise<T>;
+
+    /** Optional: pre-open pooled connections to avoid cold-start latency */
+    warmup?(connections?: number, warmupSql?: string): Promise<void>;
 }

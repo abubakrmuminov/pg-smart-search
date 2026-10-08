@@ -1,5 +1,5 @@
 import { Pool, PoolClient } from 'pg';
-import { DatabaseAdapter } from './base-adapter';
+import { DatabaseAdapter, QueryOptions, isAbortError } from './base-adapter';
 import { ThresholdCalculator } from '../core/threshold-calculator';
 
 /**
@@ -12,6 +12,28 @@ import { ThresholdCalculator } from '../core/threshold-calculator';
 function getProcessId(client: PoolClient): number | undefined {
     const pid = (client as unknown as { processID?: number }).processID;
     return typeof pid === 'number' ? pid : undefined;
+}
+
+const STARTUP_SETTINGS: Record<string, string> = {
+    'pg_trgm.word_similarity_threshold': String(ThresholdCalculator.MIN_THRESHOLD),
+};
+
+/** Session-level GUC values currently applied on each pooled connection. */
+const sessionSettings = new WeakMap<PoolClient, Map<string, string>>();
+
+async function applySessionSettings(client: PoolClient, wanted?: Record<string, string>): Promise<void> {
+    if (!wanted) return;
+    let current = sessionSettings.get(client);
+    if (!current) {
+        // new connection: it starts with the values from `options: -c ...`
+        current = new Map(Object.entries(STARTUP_SETTINGS));
+        sessionSettings.set(client, current);
+    }
+    for (const [name, value] of Object.entries(wanted)) {
+        if (current.get(name) === value) continue;
+        await client.query('SELECT set_config($1, $2, false)', [name, value]);
+        current.set(name, value);
+    }
 }
 
 /** Connection-level defaults shared by the primary pool and the cancellation pool. */
@@ -37,8 +59,10 @@ interface PgAdapterConnectionConfig {
 export class PgAdapter implements DatabaseAdapter {
     private pool: Pool;
     private cancelPool: Pool;
+    private readonly maxConnections: number;
 
     constructor(connectionConfig?: PgAdapterConnectionConfig) {
+        this.maxConnections = connectionConfig?.max || 20;
         const finalConfig = {
             host: connectionConfig?.host || process.env.PG_HOST || 'localhost',
             port: connectionConfig?.port || Number(process.env.PG_PORT) || 5432,
@@ -61,19 +85,37 @@ export class PgAdapter implements DatabaseAdapter {
 
         this.pool = new Pool({
             ...finalConfig,
-            max: connectionConfig?.max || 20,
+            max: this.maxConnections,
         });
 
         this.cancelPool = new Pool({
             ...finalConfig,
-            max: 3, // Small dedicated pool for cancellations
+            max: 10, // Dedicated pool for cancellations (#Turn6/Turn9)
         });
+    }
+
+    /**
+     * Pre-warms pooled database connections and cancellation pool to eliminate
+     * cold-start connection and catalog cache latency.
+     */
+    async warmup(connections = 20, warmupSql = 'SELECT 1'): Promise<void> {
+        const n = Math.min(connections, this.maxConnections);
+        const clients = await Promise.all(
+            Array.from({ length: n }, () => this.pool.connect()),
+        );
+        try {
+            await Promise.all(clients.map(c => c.query(warmupSql)));
+        } finally {
+            clients.forEach(c => c.release());
+        }
+        const canceller = await this.cancelPool.connect();
+        canceller.release();
     }
 
     async query<T = Record<string, unknown>>(
         sql: string,
         params?: unknown[],
-        options?: { signal?: AbortSignal },
+        options?: QueryOptions,
     ): Promise<T[]> {
         if (options?.signal?.aborted) {
             throw new Error('AbortError');
@@ -86,6 +128,7 @@ export class PgAdapter implements DatabaseAdapter {
         // must be a no-op instead of calling pg_cancel_backend on whatever new query
         // happens to be running on the reused connection by then.
         let done = false;
+        let releaseErr: Error | undefined;
 
         const abortHandler = async () => {
             if (done || pid === undefined) return;
@@ -104,8 +147,15 @@ export class PgAdapter implements DatabaseAdapter {
         }
 
         try {
+            await applySessionSettings(client, options?.settings);
             const result = await client.query(sql, params as any[]);
             return result.rows as T[];
+        } catch (err) {
+            // If set_config failed, the cached state is no longer trustworthy
+            if (!isAbortError(err)) {
+                sessionSettings.delete(client);
+            }
+            throw err;
         } finally {
             // (#C3) Always unregister the listener, including on the error path --
             // previously this only ran after a successful query, leaking a listener on
@@ -114,14 +164,14 @@ export class PgAdapter implements DatabaseAdapter {
             if (options?.signal) {
                 options.signal.removeEventListener('abort', abortHandler);
             }
-            client.release();
+            client.release(releaseErr);
         }
     }
 
     async execute(
         sql: string,
         params?: unknown[],
-        options?: { signal?: AbortSignal },
+        options?: QueryOptions,
     ): Promise<void> {
         await this.query(sql, params, options);
     }
@@ -169,15 +219,27 @@ export class PgAdapter implements DatabaseAdapter {
 
 /** Internal adapter wrapping a single pool client for transaction use */
 class PgClientAdapter implements DatabaseAdapter {
+    private localSettings = new Map<string, string>();
+
     constructor(
         private client: PoolClient,
         private cancelPool: Pool,
     ) {}
 
+    private async applyLocalSettings(wanted?: Record<string, string>): Promise<void> {
+        if (!wanted) return;
+        for (const [name, value] of Object.entries(wanted)) {
+            if (this.localSettings.get(name) === value) continue;
+            // Inside a transaction, use LOCAL so it is scoped to the transaction
+            await this.client.query('SELECT set_config($1, $2, true)', [name, value]);
+            this.localSettings.set(name, value);
+        }
+    }
+
     async query<T = Record<string, unknown>>(
         sql: string,
         params?: unknown[],
-        options?: { signal?: AbortSignal },
+        options?: QueryOptions,
     ): Promise<T[]> {
         if (options?.signal?.aborted) {
             throw new Error('AbortError');
@@ -207,6 +269,7 @@ class PgClientAdapter implements DatabaseAdapter {
         }
 
         try {
+            await this.applyLocalSettings(options?.settings);
             const result = await this.client.query(sql, params as any[]);
             return result.rows as T[];
         } finally {
@@ -220,7 +283,7 @@ class PgClientAdapter implements DatabaseAdapter {
     async execute(
         sql: string,
         params?: unknown[],
-        options?: { signal?: AbortSignal },
+        options?: QueryOptions,
     ): Promise<void> {
         await this.query(sql, params, options);
     }
