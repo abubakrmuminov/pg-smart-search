@@ -573,3 +573,242 @@ describe('TrigramSearchEngine — hedged hybrid execution (#D2)', () => {
         expect(elapsed).toBeLessThan(20); // standard already in flight, no hedge wait
     });
 });
+
+describe('TrigramSearchEngine — path metadata & warmup (#Turn6 & #Turn10)', () => {
+    it('calls adapter.warmup with table query when engine.warmup is invoked', async () => {
+        const warmup = jest.fn().mockResolvedValue(undefined);
+        const adapter: DatabaseAdapter = {
+            query: jest.fn().mockResolvedValue([]),
+            execute: jest.fn().mockResolvedValue(undefined),
+            transaction: jest.fn(),
+            warmup,
+        };
+        const engine = new TrigramSearchEngine(adapter, BASE_CONFIG);
+
+        await engine.warmup(6);
+
+        // 2x concurrency for hybrid search (#Turn9)
+        expect(warmup).toHaveBeenCalledWith(12, 'SELECT 1 FROM "articles" LIMIT 1');
+    });
+
+    it('tags metadata.path as fts when FTS strategy wins', async () => {
+        const ftsRows = [{ id: 1, title: 'hello', total_count: 1 }];
+        const query = jest.fn().mockImplementation((sql: string) => {
+            if (sql.includes('ts_rank')) return Promise.resolve(ftsRows);
+            return Promise.resolve([]);
+        });
+        const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+        const engine = new TrigramSearchEngine(adapter, { ...BASE_CONFIG, tier: SearchTier.STANDARD, ftsColumn: 'search_vector' });
+
+        const result = await engine.search({ query: 'hello' });
+
+        expect(result.metadata?.path).toBe('fts');
+    });
+
+    it('tags metadata.path as standard when standard strategy wins', async () => {
+        const stdRows = [{ id: 2, title: 'hello', total_count: 1 }];
+        const query = jest.fn().mockImplementation((sql: string) => {
+            if (sql.includes('ts_rank')) return Promise.resolve([]);
+            return Promise.resolve(stdRows);
+        });
+        const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+        const engine = new TrigramSearchEngine(adapter, { ...BASE_CONFIG, tier: SearchTier.STANDARD });
+
+        const result = await engine.search({ query: 'hello' });
+
+        expect(result.metadata?.path).toBe('standard');
+    });
+
+    it('passes dynamic word_similarity_threshold in query settings for fuzzy search', async () => {
+        const fuzzyRows = [{ id: 3, title: 'привет', total_count: 1 }];
+        const query = jest.fn().mockImplementation((sql: string, params: unknown[], options?: any) => {
+            if (sql.includes('WITH candidates AS MATERIALIZED')) {
+                expect(options?.settings).toBeDefined();
+                expect(options.settings['pg_trgm.word_similarity_threshold']).toBeDefined();
+                return Promise.resolve(fuzzyRows);
+            }
+            return Promise.resolve([]);
+        });
+        const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+        const engine = new TrigramSearchEngine(adapter, { ...BASE_CONFIG, tier: SearchTier.STANDARD });
+
+        const result = await engine.search({ query: 'privet', language: 'ru' });
+
+        expect(result.metadata?.path).toBe('fuzzy');
+        expect(result.data).toEqual(fuzzyRows);
+    });
+
+    it('runs layout fallback and tags metadata.path as layout', async () => {
+        const layoutRows = [{ id: 4, title: 'привет', total_count: 1 }];
+        const query = jest.fn().mockImplementation((sql: string, params: unknown[]) => {
+            if (sql.includes('WITH candidates AS MATERIALIZED')) {
+                // If query is layout-corrected 'привет', return match
+                if (params?.[0] === 'привет') {
+                    return Promise.resolve(layoutRows);
+                }
+            }
+            return Promise.resolve([]);
+        });
+        const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+        const engine = new TrigramSearchEngine(adapter, { ...BASE_CONFIG, tier: SearchTier.STANDARD });
+
+        // 'ghbdtn' in Russian layout is 'привет'
+        const result = await engine.search({ query: 'ghbdtn', language: 'ru' });
+
+        expect(result.metadata?.path).toBe('layout');
+        expect(result.metadata?.correctedFrom).toBe('ghbdtn');
+        expect(result.data).toEqual(layoutRows);
+    });
+
+    it('passes dynamic word_similarity_threshold in query settings for AdvancedStrategy', async () => {
+        const advRows = [{ id: 5, title: 'test', total_count: 1 }];
+        const query = jest.fn().mockImplementation((sql: string, params: unknown[], options?: any) => {
+            expect(sql).toContain('WITH candidates AS MATERIALIZED');
+            expect(options?.settings?.['pg_trgm.word_similarity_threshold']).toBe('0.8');
+            return Promise.resolve(advRows);
+        });
+        const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+        const engine = new TrigramSearchEngine(adapter, { ...BASE_CONFIG, tier: SearchTier.ADVANCED });
+
+        const result = await engine.search({ query: 'hi' }); // 2 chars -> threshold 0.8
+        expect(result.data).toEqual(advRows);
+    });
+
+    it('tags metadata.path as fuzzy_skipped when fuzzy concurrency slots are exhausted (#Turn9)', async () => {
+        const query = jest.fn().mockResolvedValue([]);
+        const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+        const engine = new TrigramSearchEngine(adapter, {
+            ...BASE_CONFIG,
+            tier: SearchTier.STANDARD,
+            maxFuzzyConcurrency: 0,
+        });
+
+        const result = await engine.search({ query: 'unmatchedquery' });
+        expect(result.metadata?.path).toBe('fuzzy_skipped');
+        expect(result.data).toEqual([]);
+    });
+
+    it('tags metadata.path as fuzzy_timeout when fuzzy search query times out (#Turn9)', async () => {
+        const query = jest.fn().mockImplementation((sql: string) => {
+            if (sql.includes('WITH candidates AS MATERIALIZED')) {
+                const err: any = new Error('AbortError');
+                err.name = 'AbortError';
+                return new Promise((_, reject) => {
+                    setTimeout(() => reject(err), 50);
+                });
+            }
+            return Promise.resolve([]);
+        });
+        const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+        const engine = new TrigramSearchEngine(adapter, {
+            ...BASE_CONFIG,
+            tier: SearchTier.STANDARD,
+            fuzzyTimeoutMs: 10,
+        });
+
+        const result = await engine.search({ query: 'unmatchedquery' });
+        expect(result.metadata?.path).toBe('fuzzy_timeout');
+        expect(result.data).toEqual([]);
+    });
+
+    it('releases semaphore slot in finally: 100 timeouts in a row, then successful query gets slot (#Turn10)', async () => {
+        let callCount = 0;
+        const query = jest.fn().mockImplementation((sql: string) => {
+            if (sql.includes('WITH candidates AS MATERIALIZED')) {
+                callCount++;
+                if (callCount <= 100) {
+                    const err: any = new Error('AbortError');
+                    err.name = 'AbortError';
+                    return new Promise((_, reject) => setTimeout(() => reject(err), 5));
+                }
+                return Promise.resolve([{ id: 1, title: 'ok', total_count: 1 }]);
+            }
+            return Promise.resolve([]);
+        });
+        const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+        const engine = new TrigramSearchEngine(adapter, {
+            ...BASE_CONFIG,
+            tier: SearchTier.STANDARD,
+            maxFuzzyConcurrency: 1,
+            fuzzyTimeoutMs: 2,
+        });
+
+        for (let i = 0; i < 100; i++) {
+            const res = await engine.search({ query: 'timeoutquery' });
+            expect(res.metadata?.path).toBe('fuzzy_timeout');
+        }
+
+        // 101st query succeeds and acquires the slot!
+        const successRes = await engine.search({ query: 'okquery' });
+        expect(successRes.metadata?.path).toBe('fuzzy');
+        expect(successRes.data.length).toBe(1);
+    });
+
+    it('distinguishes fuzzy_timeout from caller abort (#Turn10)', async () => {
+        const query = jest.fn().mockImplementation((sql: string) => {
+            if (sql.includes('WITH candidates AS MATERIALIZED')) {
+                const err: any = new Error('AbortError');
+                err.name = 'AbortError';
+                return new Promise((_, reject) => setTimeout(() => reject(err), 15));
+            }
+            return Promise.resolve([]);
+        });
+        const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+        const engine = new TrigramSearchEngine(adapter, {
+            ...BASE_CONFIG,
+            tier: SearchTier.STANDARD,
+            fuzzyTimeoutMs: 5,
+        });
+
+        // 1. Timeout scenario
+        const timeoutRes = await engine.search({ query: 'timeouttest' });
+        expect(timeoutRes.metadata?.path).toBe('fuzzy_timeout');
+        expect(timeoutRes.metadata?.aborted).toBeUndefined();
+
+        // 2. Caller abort scenario
+        const controller = new AbortController();
+        controller.abort();
+        const abortedRes = await engine.search({ query: 'aborttest', abortSignal: controller.signal });
+        expect(abortedRes.metadata?.aborted).toBe(true);
+        expect(abortedRes.metadata?.path).not.toBe('fuzzy_timeout');
+    });
+
+    it('handles RU fallback when only 1 of 3 needed slots is available (#Turn10)', async () => {
+        const query = jest.fn().mockImplementation((sql: string, params: unknown[]) => {
+            if (sql.includes('WITH candidates AS MATERIALIZED')) {
+                if (params?.[0] === 'привет') {
+                    return Promise.resolve([{ id: 1, title: 'привет', total_count: 1 }]);
+                }
+            }
+            return Promise.resolve([]);
+        });
+        const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+        const engine = new TrigramSearchEngine(adapter, {
+            ...BASE_CONFIG,
+            tier: SearchTier.STANDARD,
+            maxFuzzyConcurrency: 1,
+        });
+
+        const res = await engine.search({ query: 'ghbdtn', language: 'ru' });
+        expect(['fuzzy', 'layout', 'fuzzy_skipped']).toContain(res.metadata?.path);
+    });
+
+    it('bounds warmup connections to maxConnections (#Turn10)', async () => {
+        const warmup = jest.fn().mockResolvedValue(undefined);
+        const adapter: DatabaseAdapter = {
+            query: jest.fn().mockResolvedValue([]),
+            execute: jest.fn().mockResolvedValue(undefined),
+            transaction: jest.fn(),
+            warmup,
+        };
+        const engine = new TrigramSearchEngine(adapter, {
+            ...BASE_CONFIG,
+            maxConnections: 10,
+        });
+
+        await engine.warmup(10); // 2 * 10 = 20, but clamped to maxConnections = 10
+        expect(warmup).toHaveBeenCalledWith(10, 'SELECT 1 FROM "articles" LIMIT 1');
+    });
+});
+
+

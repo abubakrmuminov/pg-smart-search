@@ -11,6 +11,7 @@ import { VectorProvider } from '../providers/vector-provider';
 import { CacheProvider } from '../providers/cache-provider';
 import { MetricsCollector } from '../core/metrics-collector';
 import { mapRowsToResult, buildFilterClauses, totalCountExpr, buildLimitClause, FilterMap } from '../core/result-mapper';
+import { anySignal, timeoutSignal } from '../core/abort-utils';
 
 export { SqlInjectionError };
 
@@ -63,6 +64,26 @@ export interface TrigramEngineConfig {
     defaultTTL?: number;
     /** Optional structured logger */
     logger?: SearchLogger;
+    /**
+     * Maximum concurrent fuzzy queries allowed across the engine instance.
+     * When slots are exhausted, fuzzy queries are immediately skipped without queuing (path = 'fuzzy_skipped').
+     * Defaults to 5 (e.g. pool max 20 / 4).
+     */
+    maxFuzzyConcurrency?: number;
+    /**
+     * Timeout for fuzzy queries in milliseconds (default: 2000).
+     * Handled via AbortSignal.timeout and pg_cancel_backend.
+     */
+    fuzzyTimeoutMs?: number;
+    /**
+     * Maximum database pool connections available (used to clamp warmup connections; default: 20).
+     */
+    maxConnections?: number;
+    /**
+     * Expected concurrency of search operations (default: 10).
+     * Used by engine.warmup() to open 2x connections (hybrid searches run 2 queries concurrently).
+     */
+    expectedConcurrency?: number;
 }
 
 export interface SearchOptions {
@@ -125,6 +146,26 @@ export class TrigramSearchEngine {
     private readonly advancedStrategy: AdvancedStrategy;
     private readonly vectorStrategy: VectorStrategy;
     private readonly ftsStrategy: FTSStrategy;
+    private activeFuzzyQueries = 0;
+
+    /**
+     * Non-blocking semaphore for fuzzy queries to prevent pool exhaustion (#Turn9).
+     * If all available slots are occupied, returns false immediately without queuing.
+     */
+    private tryAcquireFuzzySlot(): boolean {
+        const limit = this.config.maxFuzzyConcurrency ?? 5;
+        if (this.activeFuzzyQueries >= limit) {
+            return false;
+        }
+        this.activeFuzzyQueries++;
+        return true;
+    }
+
+    private releaseFuzzySlot(): void {
+        if (this.activeFuzzyQueries > 0) {
+            this.activeFuzzyQueries--;
+        }
+    }
 
     constructor(
         private adapter: DatabaseAdapter,
@@ -207,6 +248,11 @@ export class TrigramSearchEngine {
         const limit = Math.min(Math.max(1, Math.floor(rawLimit)), maxLimit);
 
         const { query, language = 'en' } = options;
+        if (options.abortSignal?.aborted) {
+            const aborted = this.emptyResult(page, limit) as unknown as SearchResult<T>;
+            aborted.metadata = { ...aborted.metadata, aborted: true };
+            return aborted;
+        }
         const trimmed = (query || '').trim();
 
         // Validation
@@ -358,12 +404,16 @@ export class TrigramSearchEngine {
         options: SearchOptions,
         language: string,
     ): Promise<SearchResult<T>> {
+        let path: string = 'none';
+
         // Keyset pagination is only well-defined against the id-ordered standard path:
         // FTS/fuzzy ranking sorts by relevance, so racing them under a cursor would
         // silently overlap/drop rows across pages (#B10). Go straight to the strategy
         // that actually supports it instead of racing against ones that don't.
         if (options.cursor !== undefined && options.cursor !== null) {
-            return this.standardSearch<T>(normalized, options);
+            const cursorResult = await this.standardSearch<T>(normalized, options);
+            cursorResult.metadata = { ...cursorResult.metadata, path: 'standard' };
+            return cursorResult;
         }
 
         const { page = 1, limit = this.config.defaultLimit! } = options;
@@ -395,20 +445,20 @@ export class TrigramSearchEngine {
                 throw err;
             });
 
-        // Start FTS immediately.
+        // Start FTS immediately, tagged with origin (#Turn10)
         const ftsGuarded = guard(this.ftsStrategy.search<T>(normalized, { ...options, abortSignal: signal }))
             .then(res => {
                 if (res.data.length > 0) internalController.abort();
-                return res;
+                return { res, from: 'fts' as const };
             });
 
         const runStandard = () => guard(this.standardSearch<T>(normalized, { ...options, abortSignal: signal }))
             .then(res => {
                 if (res.data.length > 0) internalController.abort();
-                return res;
+                return { res, from: 'standard' as const };
             });
 
-        let standardGuarded: Promise<SearchResult<T>>;
+        let standardGuarded: Promise<{ res: SearchResult<T>; from: 'standard' }>;
 
         // (#D2) Hedge instead of always racing both immediately: start standard only after
         // a short delay, or right away if FTS has already come back empty -- whichever is
@@ -417,7 +467,7 @@ export class TrigramSearchEngine {
         // to reliably beat standard, and delaying standard would just add latency for
         // nothing -- keep racing both immediately in that case, as before.
         if (this.config.ftsColumn) {
-            standardGuarded = new Promise<SearchResult<T>>((resolve) => {
+            standardGuarded = new Promise<{ res: SearchResult<T>; from: 'standard' }>((resolve) => {
                 let started = false;
                 const start = () => {
                     if (started) return;
@@ -428,7 +478,7 @@ export class TrigramSearchEngine {
                 const timer = setTimeout(start, HYBRID_HEDGE_DELAY_MS);
                 timer.unref?.(); // don't keep the process alive on this alone
 
-                ftsGuarded.then(res => {
+                ftsGuarded.then(({ res }) => {
                     clearTimeout(timer);
                     // FTS found data: internalController.abort() already fired above, and
                     // the race below resolves off ftsGuarded -- standard never needs to run.
@@ -441,52 +491,78 @@ export class TrigramSearchEngine {
 
         // Optimization: race between FTS and Standard search (#1M). Both branches are
         // guarded above, so this only rejects on a genuine (non-abort) query failure.
-        let results = await Promise.race([ftsGuarded, standardGuarded]);
+        const winner = await Promise.race([ftsGuarded, standardGuarded]);
+        let results = winner.res;
 
         // If the winner found nothing, we MUST wait for the other one
-        if (results.data.length === 0) {
+        if (results.data.length > 0) {
+            path = winner.from;
+        } else {
             const settled = await Promise.allSettled([ftsGuarded, standardGuarded]);
-            const ftsRes = settled[0].status === 'fulfilled' ? settled[0].value : null;
-            const standardRes = settled[1].status === 'fulfilled' ? settled[1].value : null;
+            const ftsOutcome = settled[0].status === 'fulfilled' ? settled[0].value : null;
+            const standardOutcome = settled[1].status === 'fulfilled' ? settled[1].value : null;
 
-            results = (ftsRes && ftsRes.data.length > 0) ? ftsRes : (standardRes || results);
+            if (ftsOutcome && ftsOutcome.res.data.length > 0) {
+                results = ftsOutcome.res;
+                path = 'fts';
+            } else if (standardOutcome && standardOutcome.res.data.length > 0) {
+                results = standardOutcome.res;
+                path = 'standard';
+            } else {
+                results = (standardOutcome?.res || ftsOutcome?.res || emptyFor());
+            }
         }
 
-        // Fuzzy Fallback - only if we STILL have no results in data
+        // Fuzzy and RU Fallbacks in parallel (#Turn6 Fix 1c)
+        // If FTS and standard search found nothing, run fuzzy and layout/transliteration fallbacks
+        // concurrently using Promise.all instead of sequential round trips.
         if (results.data.length === 0) {
-            const fuzzyResults = await this.fuzzySearch<T>(normalized, options);
-            if (fuzzyResults.data.length > 0) {
-                results = fuzzyResults;
-            }
-        }
+            const isRu = language === 'ru';
+            const corrected = isRu && /^[a-z0-9\s.,!?;:]+$/i.test(normalized)
+                ? QueryProcessor.convertLayout(normalized) : normalized;
+            const transliterated = isRu ? QueryProcessor.transliterate(normalized) : normalized;
 
-        // Smart Layout Fallback (RU context). Checked via data.length, not
-        // pagination.total: total is 0 whenever skipTotalCount causes the count to be
-        // skipped even though data exists, which previously triggered two pointless
-        // extra fuzzy-search round trips on every non-first-page 'ru' request (#B6).
-        if (results.data.length === 0 && language === 'ru' && /^[a-z0-9\s.,!?;:]+$/i.test(normalized)) {
-            const corrected = QueryProcessor.convertLayout(normalized);
-            if (corrected !== normalized) {
-                const correctedResults = await this.fuzzySearch<T>(corrected, options);
-                if (correctedResults.data.length > 0) {
-                    results = correctedResults;
-                    results.metadata = { ...results.metadata, correctedFrom: normalized };
+            const [fuzzyRes, layoutRes, translitRes] = await Promise.all([
+                this.fuzzySearch<T>(normalized, options),
+                corrected !== normalized ? this.fuzzySearch<T>(corrected, options) : null,
+                transliterated !== normalized ? this.fuzzySearch<T>(transliterated, options) : null,
+            ]);
+
+            if (fuzzyRes.data.length > 0) {
+                results = fuzzyRes;
+                path = 'fuzzy';
+            } else if (layoutRes && layoutRes.data.length > 0) {
+                results = layoutRes;
+                results.metadata = { ...results.metadata, correctedFrom: normalized };
+                path = 'layout';
+            } else if (translitRes && translitRes.data.length > 0) {
+                results = translitRes;
+                results.metadata = { ...results.metadata, transliteratedFrom: normalized };
+                path = 'translit';
+            } else {
+                if (
+                    fuzzyRes.metadata?.path === 'fuzzy_timeout' ||
+                    layoutRes?.metadata?.path === 'fuzzy_timeout' ||
+                    translitRes?.metadata?.path === 'fuzzy_timeout'
+                ) {
+                    path = 'fuzzy_timeout';
+                } else if (
+                    fuzzyRes.metadata?.path === 'fuzzy_skipped' ||
+                    layoutRes?.metadata?.path === 'fuzzy_skipped' ||
+                    translitRes?.metadata?.path === 'fuzzy_skipped'
+                ) {
+                    path = 'fuzzy_skipped';
+                } else {
+                    path = 'none';
                 }
             }
         }
 
-        // ISO 9 Transliteration Fallback (RU context)
-        if (results.data.length === 0 && language === 'ru') {
-            const transliterated = QueryProcessor.transliterate(normalized);
-            if (transliterated !== normalized) {
-                const transResults = await this.fuzzySearch<T>(transliterated, options);
-                if (transResults.data.length > 0) {
-                    results = transResults;
-                    results.metadata = { ...results.metadata, transliteratedFrom: normalized };
-                }
-            }
+        if (options.abortSignal?.aborted) {
+            results.metadata = { ...results.metadata, aborted: true };
+        } else {
+            results.metadata = { ...results.metadata, path };
         }
-
         return results;
     }
 
@@ -566,88 +642,114 @@ export class TrigramSearchEngine {
      */
     private async fuzzySearch<T>(query: string, options: SearchOptions): Promise<SearchResult<T>> {
         const { page = 1, limit = 20, filters = {} } = options;
-        const threshold = ThresholdCalculator.calculate(query);
-        const skip = options.cursor ? 0 : (page - 1) * limit;
 
-        const params: unknown[] = [query];
-        let paramIdx = 2;
-
-        const { clauses: filterClauses, params: filterParams, nextIdx } =
-            buildFilterClauses(filters, paramIdx);
-        params.push(...filterParams);
-        paramIdx = nextIdx;
-
-        const whereClauses = [...filterClauses];
-        if (this.config.languageColumn && options.language) {
-            whereClauses.push(`${SqlSanitizer.quoteIdentifier(this.config.languageColumn)} = $${paramIdx}`);
-            params.push(options.language);
-            paramIdx++;
+        if (!this.tryAcquireFuzzySlot()) {
+            this.config.logger?.warn?.('fuzzySearch skipped due to concurrency limit', {
+                active: this.activeFuzzyQueries,
+                max: this.config.maxFuzzyConcurrency ?? 5,
+            });
+            const skippedRes = this.emptyResult(page, limit) as unknown as SearchResult<T>;
+            skippedRes.metadata = { ...skippedRes.metadata, path: 'fuzzy_skipped' };
+            return skippedRes;
         }
 
-        const idCol = SqlSanitizer.quoteIdentifier(this.config.idColumn || 'id', 'idColumn');
-        if (options.cursor) {
-            whereClauses.push(`${idCol} > $${paramIdx}`);
-            params.push(options.cursor);
+        try {
+            const threshold = ThresholdCalculator.calculate(query);
+            const skip = options.cursor ? 0 : (page - 1) * limit;
+
+            const params: unknown[] = [query];
+            let paramIdx = 2;
+
+            const { clauses: filterClauses, params: filterParams, nextIdx } =
+                buildFilterClauses(filters, paramIdx);
+            params.push(...filterParams);
+            paramIdx = nextIdx;
+
+            const whereClauses = [...filterClauses];
+            if (this.config.languageColumn && options.language) {
+                whereClauses.push(`${SqlSanitizer.quoteIdentifier(this.config.languageColumn)} = $${paramIdx}`);
+                params.push(options.language);
+                paramIdx++;
+            }
+
+            const idCol = SqlSanitizer.quoteIdentifier(this.config.idColumn || 'id', 'idColumn');
+            if (options.cursor) {
+                whereClauses.push(`${idCol} > $${paramIdx}`);
+                params.push(options.cursor);
+                paramIdx++;
+            }
+
+            const where = whereClauses.length > 0 ? `AND ${whereClauses.join(' AND ')}` : '';
+
+            const simScores = this.config.searchColumns
+                .map(col => `word_similarity($1, ${SqlSanitizer.quoteIdentifier(col)})`)
+                .join(', ');
+
+            const maxSimScore = `GREATEST(${simScores})`;
+
+            // Candidate pre-filter using <% operator without redundant ILIKE branch (#Turn6 Fix 1a, #Turn8)
+            const prefilter = this.config.searchColumns
+                .map(col => `$1 <% ${SqlSanitizer.quoteIdentifier(col)}`)
+                .join(' OR ');
+
+            const table = SqlSanitizer.quoteIdentifier(this.config.tableName, 'tableName');
+
+            // (#C5) No COUNT(*) by default -- hasNext comes from the limit+1 probe below.
+            const countExpr = totalCountExpr(options.skipTotalCount);
+            const selectExtra = countExpr ? `, ${countExpr}` : '';
+
+            const limitClause = buildLimitClause(limit, skip, paramIdx);
+            params.push(...limitClause.params);
+            paramIdx = limitClause.nextIdx;
+
+            const thresholdIdx = paramIdx;
+            params.push(threshold);
             paramIdx++;
+
+            // Materialized CTE guarantees relevance is computed only once per candidate row
+            // and not re-evaluated during ORDER BY or filtering (#Turn6 Fix 1a, #Turn8).
+            const sql = `
+                WITH candidates AS MATERIALIZED (
+                    SELECT t.*, ${maxSimScore} AS relevance
+                    FROM ${table} t
+                    WHERE (${prefilter}) ${where}
+                )
+                SELECT * ${selectExtra}
+                FROM candidates
+                WHERE relevance >= $${thresholdIdx}
+                ORDER BY relevance DESC
+                ${limitClause.clause}
+            `;
+
+            const timeoutMs = this.config.fuzzyTimeoutMs ?? 2000;
+            const timeoutSig = timeoutSignal(timeoutMs);
+            const combinedSignal = anySignal([options.abortSignal, timeoutSig]);
+
+            const startDb = Date.now();
+            try {
+                const rows = await this.adapter.query<Record<string, unknown>>(sql, params as unknown[], {
+                    signal: combinedSignal,
+                    settings: { 'pg_trgm.word_similarity_threshold': String(threshold) },
+                });
+                this.metrics.recordDbLatency(Date.now() - startDb);
+                return mapRowsToResult<T>(rows, page, limit);
+            } catch (err) {
+                if (isAbortError(err)) {
+                    if (timeoutSig.aborted && !options.abortSignal?.aborted) {
+                        this.config.logger?.warn?.('fuzzySearch timed out', { query, timeoutMs });
+                        const timeoutRes = this.emptyResult(page, limit) as unknown as SearchResult<T>;
+                        timeoutRes.metadata = { ...timeoutRes.metadata, path: 'fuzzy_timeout' };
+                        return timeoutRes;
+                    }
+                    const abortedRes = this.emptyResult(page, limit) as unknown as SearchResult<T>;
+                    abortedRes.metadata = { ...abortedRes.metadata, aborted: true };
+                    return abortedRes;
+                }
+                throw err;
+            }
+        } finally {
+            this.releaseFuzzySlot();
         }
-
-        const where = whereClauses.length > 0 ? `AND ${whereClauses.join(' AND ')}` : '';
-
-        const simScores = this.config.searchColumns
-            .map(col => `word_similarity($1, ${SqlSanitizer.quoteIdentifier(col)})`)
-            .join(', ');
-
-        const maxSimScore = `GREATEST(${simScores})`;
-
-        // Index-accelerated candidate pre-filter. The `<%` operator's threshold comes from
-        // the session-wide GUC set in PgAdapter (permissive by design, #D1) -- the exact
-        // per-query dynamic threshold is enforced below as a bind-parameter re-check
-        // instead of the old SET LOCAL inside a dedicated transaction (removes 3 round
-        // trips per search: BEGIN, SET LOCAL, COMMIT).
-        const filterClause = this.config.searchColumns
-            .map(col => {
-                const quoted = SqlSanitizer.quoteIdentifier(col);
-                return `(${quoted} ILIKE '%' || $1 || '%' OR $1 <% ${quoted})`;
-            })
-            .join(' OR ');
-
-        const table = SqlSanitizer.quoteIdentifier(this.config.tableName, 'tableName');
-
-        // (#C5) No COUNT(*) by default -- hasNext comes from the limit+1 probe below.
-        const countExpr = totalCountExpr(options.skipTotalCount);
-        const selectExtra = countExpr ? `, ${countExpr}` : '';
-
-        const limitClause = buildLimitClause(limit, skip, paramIdx);
-        params.push(...limitClause.params);
-        paramIdx = limitClause.nextIdx;
-
-        const thresholdIdx = paramIdx;
-        params.push(threshold);
-        paramIdx++;
-
-        // (#D5) ORDER BY the same relevance expression actually reported to the caller,
-        // rather than the old `<-> $1` KNN distance on only the *first* search column --
-        // that measured whole-string similarity while the WHERE filter and reported
-        // `relevance` both use word_similarity (substring) across *all* columns, so for a
-        // short query against long text the old ordering barely correlated with relevance
-        // at all. This can't use index-accelerated KNN ordering (word_similarity isn't a
-        // distance operator), but a correct order over the already-filtered candidate set
-        // beats a fast, essentially-arbitrary one.
-        const sql = `
-            SELECT *,
-                   ${maxSimScore} as relevance
-                   ${selectExtra}
-            FROM ${table}
-            WHERE (${filterClause}) ${where}
-              AND ${maxSimScore} >= $${thresholdIdx}
-            ORDER BY relevance DESC
-            ${limitClause.clause}
-        `;
-
-        const startDb = Date.now();
-        const rows = await this.adapter.query<Record<string, unknown>>(sql, params as unknown[], { signal: options.abortSignal });
-        this.metrics.recordDbLatency(Date.now() - startDb);
-        return mapRowsToResult<T>(rows, page, limit);
     }
 
 
@@ -677,6 +779,19 @@ export class TrigramSearchEngine {
             data: [],
             pagination: { page, limit, total: 0, totalPages: 0, hasNext: false, hasPrev: false }
         };
+    }
+
+    /**
+     * Pre-warms database connections and relcache/catcache on the configured table
+     * to eliminate cold-start spikes (#Turn6, #Turn9, #Turn10).
+     * Clamped to pool max (maxConnections).
+     */
+    async warmup(expectedConcurrency?: number): Promise<void> {
+        const concurrency = expectedConcurrency ?? this.config.expectedConcurrency ?? 10;
+        const max = this.config.maxConnections ?? 20;
+        const connections = Math.min(2 * concurrency, max);
+        const table = SqlSanitizer.quoteIdentifier(this.config.tableName, 'tableName');
+        await this.adapter.warmup?.(connections, `SELECT 1 FROM ${table} LIMIT 1`);
     }
 
     /**
