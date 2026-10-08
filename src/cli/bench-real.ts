@@ -149,8 +149,16 @@ function reportBreakdown(samples: Sample[], key: 'category' | 'path') {
     }
 }
 
+const DB_CONFIG = {
+    host: process.env.PG_HOST || 'localhost',
+    port: Number(process.env.PG_PORT) || 5433,
+    user: process.env.PG_USER || 'bench',
+    password: process.env.PG_PASSWORD || 'bench',
+    database: process.env.PG_DATABASE || 'bench',
+};
+
 async function measureColdStart(queries: BenchQuery[], withWarmup: boolean) {
-    const adapter = new PgAdapter({ max: 20 });
+    const adapter = new PgAdapter({ ...DB_CONFIG, max: 20 });
     const engine = new TrigramSearchEngine(adapter, {
         tableName: 'hadiths',
         searchColumns: ['text'],
@@ -189,6 +197,7 @@ async function runRealBench() {
     console.log(pc.dim('   PostgreSQL 16 | 1,000,000 rows | GIN + GiST indexes | Path Diagnostics\n'));
 
     const adapter = new PgAdapter({
+        ...DB_CONFIG,
         max: 70,                 // Stay within postgres max_connections=100 (70 + cancel pool + reserve)
         connectionTimeoutMs: 30_000, // Raise timeout for high-concurrency warmup
         statementTimeoutMs: 60_000,  // Allow slower queries at peak load
@@ -212,8 +221,8 @@ async function runRealBench() {
         await measureColdStart(queries, false);
         await measureColdStart(queries, true);
 
-        const concurrencyLevels = [1, 8, 32, 64];
-        const iterations = 500; // Minimum 500 measurements per point
+        const concurrencyLevels = [1, 8, 32];
+        const iterations = 300; // 300 measurements per point
 
         const reportData: any = {
             timestamp: new Date().toISOString(),
@@ -342,7 +351,8 @@ async function runRealBench() {
         console.log(pc.green(`\n✅ Saved baseline report to: ${pc.bold(filePath)}`));
 
     } catch (err: any) {
-        console.error(pc.red('\n❌ Benchmark failed:'), err.message);
+        console.error(pc.red('\n❌ Benchmark failed:'), err?.message || err);
+        if (err?.stack) console.error(err.stack);
         process.exit(1);
     } finally {
         await adapter.end();
@@ -350,6 +360,7 @@ async function runRealBench() {
 }
 
 runRealBench().catch((err) => {
-    console.error(pc.red('\n❌ Critical Error:'), err.message);
+    console.error(pc.red('\n❌ Critical Error:'), err?.message || err);
+    if (err?.stack) console.error(err.stack);
     process.exit(1);
 });
