@@ -5,6 +5,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "bin": {
+    "pg-smart-search": "dist/cli/index.js",
     "pg-smart-init": "dist/cli/init.js",
     "pg-smart-bench": "dist/cli/bench.js"
   },
@@ -69,6 +70,6 @@
     "typescript": "^5.0.0"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20.3.0"
   }
 }

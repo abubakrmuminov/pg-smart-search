@@ -32,6 +32,16 @@ describe('PgAdapter — warmup & session settings', () => {
         expect(client.release).toHaveBeenCalled();
     });
 
+    it('clamps warmup connections to maxConnections (#Turn10)', async () => {
+        const adapter = new PgAdapter({ max: 5 });
+        const pool = (adapter as any).pool;
+        pool.connect.mockClear();
+
+        await adapter.warmup(20, 'SELECT 1');
+        // Primary pool connect should be called 5 times (maxConnections)
+        expect(pool.connect).toHaveBeenCalledTimes(5);
+    });
+
     it('applies session settings and skips redundant set_config calls', async () => {
         const adapter = new PgAdapter({ max: 5 });
         const pool = (adapter as any).pool;
