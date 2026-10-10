@@ -793,7 +793,7 @@ describe('TrigramSearchEngine — path metadata & warmup (#Turn6 & #Turn10)', ()
         expect(['fuzzy', 'layout', 'fuzzy_skipped']).toContain(res.metadata?.path);
     });
 
-    it('bounds warmup connections to maxConnections (#Turn10)', async () => {
+    it('calls adapter.warmup with 2 * expectedConcurrency connections (#Turn10)', async () => {
         const warmup = jest.fn().mockResolvedValue(undefined);
         const adapter: DatabaseAdapter = {
             query: jest.fn().mockResolvedValue([]),
@@ -801,13 +801,107 @@ describe('TrigramSearchEngine — path metadata & warmup (#Turn6 & #Turn10)', ()
             transaction: jest.fn(),
             warmup,
         };
+        const engine = new TrigramSearchEngine(adapter, BASE_CONFIG);
+
+        await engine.warmup(10); // 2 * 10 = 20
+        expect(warmup).toHaveBeenCalledWith(20, 'SELECT 1 FROM "articles" LIMIT 1');
+    });
+
+    it('never caches results with path fuzzy_skipped, fuzzy_timeout, or aborted (#Turn10)', async () => {
+        const cache = {
+            get: jest.fn().mockResolvedValue(null),
+            set: jest.fn().mockResolvedValue(undefined),
+            delete: jest.fn(),
+            clear: jest.fn(),
+        };
+        const query = jest.fn().mockResolvedValue([]);
+        const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
         const engine = new TrigramSearchEngine(adapter, {
             ...BASE_CONFIG,
-            maxConnections: 10,
+            tier: SearchTier.STANDARD,
+            cacheProvider: cache as any,
+            maxFuzzyConcurrency: 0, // forces fuzzy_skipped
         });
 
-        await engine.warmup(10); // 2 * 10 = 20, but clamped to maxConnections = 10
-        expect(warmup).toHaveBeenCalledWith(10, 'SELECT 1 FROM "articles" LIMIT 1');
+        await engine.search({ query: 'nonexistentquery' });
+        expect(cache.set).not.toHaveBeenCalled();
+    });
+
+    describe('Dictionary-based Fuzzy Search (#Turn11)', () => {
+        it('corrects misspelled tokens via single batch query and executes FTS with path dictionary_fuzzy', async () => {
+            const query = jest.fn().mockImplementation((sql: string, params: unknown[]) => {
+                // Initial FTS and standard search return nothing
+                if (sql.includes('to_tsvector') || sql.includes('ILIKE')) {
+                    // Check if this is the corrected FTS query
+                    if (params && params[0] === 'postgresql search') {
+                        return Promise.resolve([
+                            { id: 1, title: 'PostgreSQL search guide', content: 'full text search' },
+                        ]);
+                    }
+                    return Promise.resolve([]);
+                }
+                // Dictionary correction batch query
+                if (sql.includes('unnest($1::text[]) WITH ORDINALITY')) {
+                    return Promise.resolve([
+                        { ord: 1, tok: 'psotgresql', exact_word: null, fuzzy_word: 'postgresql', final_word: 'postgresql' },
+                        { ord: 2, tok: 'saerch', exact_word: null, fuzzy_word: 'search', final_word: 'search' },
+                    ]);
+                }
+                return Promise.resolve([]);
+            });
+
+            const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+            const engine = new TrigramSearchEngine(adapter, {
+                ...BASE_CONFIG,
+                tier: SearchTier.STANDARD,
+                dictionary: {
+                    table: 'words_dictionary',
+                    threshold: 0.3,
+                    minNdoc: 2,
+                },
+            });
+
+            const res = await engine.search({ query: 'psotgresql saerch' });
+
+            expect(res.data.length).toBe(1);
+            expect(res.metadata?.path).toBe('dictionary_fuzzy');
+            expect(res.metadata?.correctedFrom).toBe('psotgresql saerch');
+            // Check that dictionary query was called with tokens array and minNdoc
+            expect(query).toHaveBeenCalledWith(
+                expect.stringContaining('unnest($1::text[]) WITH ORDINALITY'),
+                [['psotgresql', 'saerch'], 2],
+                expect.objectContaining({
+                    settings: { 'pg_trgm.similarity_threshold': '0.3' },
+                }),
+            );
+        });
+
+        it('does not alter tokens that exist as exact match in dictionary', async () => {
+            const query = jest.fn().mockImplementation((sql: string, params: unknown[]) => {
+                if (sql.includes('unnest($1::text[]) WITH ORDINALITY')) {
+                    return Promise.resolve([
+                        { ord: 1, tok: 'valid', exact_word: 'valid', fuzzy_word: null, final_word: 'valid' },
+                        { ord: 2, tok: 'typoo', exact_word: null, fuzzy_word: 'typo', final_word: 'typo' },
+                    ]);
+                }
+                if (sql.includes('to_tsvector') && params && params[0] === 'valid typo') {
+                    return Promise.resolve([{ id: 2, title: 'Valid typo result' }]);
+                }
+                return Promise.resolve([]);
+            });
+
+            const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+            const engine = new TrigramSearchEngine(adapter, {
+                ...BASE_CONFIG,
+                tier: SearchTier.STANDARD,
+                dictionary: { table: 'words_dictionary' },
+            });
+
+            const res = await engine.search({ query: 'valid typoo' });
+            expect(res.data.length).toBe(1);
+            expect(res.metadata?.path).toBe('dictionary_fuzzy');
+            expect(res.metadata?.correctedFrom).toBe('valid typoo');
+        });
     });
 });
 

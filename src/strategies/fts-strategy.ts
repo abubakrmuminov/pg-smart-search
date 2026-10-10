@@ -83,13 +83,18 @@ export class FTSStrategy {
         params.push(...limitClause.params);
         paramIdx = limitClause.nextIdx;
 
+        const idCol = SqlSanitizer.quoteIdentifier(this.config.idColumn || 'id', 'idColumn');
+        const isRecency = options.orderBy === 'recency';
+        const relevanceExpr = isRecency ? '1.0 as relevance' : `ts_rank(${searchTarget}, ${tsquery}, 32) as relevance`;
+        const orderClause = isRecency ? `${idCol} DESC` : 'relevance DESC';
+
         const sql = `
             SELECT *,
-                   ts_rank(${searchTarget}, ${tsquery}, 32) as relevance
+                   ${relevanceExpr}
                    ${selectExtra}
             FROM ${table}
             WHERE (${searchTarget}) @@ ${tsquery} ${where}
-            ORDER BY relevance DESC
+            ORDER BY ${orderClause}
             ${limitClause.clause}
         `;
 

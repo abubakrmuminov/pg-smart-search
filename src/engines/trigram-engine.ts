@@ -11,7 +11,6 @@ import { VectorProvider } from '../providers/vector-provider';
 import { CacheProvider } from '../providers/cache-provider';
 import { MetricsCollector } from '../core/metrics-collector';
 import { mapRowsToResult, buildFilterClauses, totalCountExpr, buildLimitClause, FilterMap } from '../core/result-mapper';
-import { anySignal, timeoutSignal } from '../core/abort-utils';
 
 export { SqlInjectionError };
 
@@ -76,14 +75,29 @@ export interface TrigramEngineConfig {
      */
     fuzzyTimeoutMs?: number;
     /**
-     * Maximum database pool connections available (used to clamp warmup connections; default: 20).
-     */
-    maxConnections?: number;
-    /**
      * Expected concurrency of search operations (default: 10).
      * Used by engine.warmup() to open 2x connections (hybrid searches run 2 queries concurrently).
      */
     expectedConcurrency?: number;
+    /**
+     * Optional dictionary-based fuzzy spelling correction configuration (#Turn11).
+     * When configured, misspelled tokens are corrected via a single lateral batch
+     * query against a pre-aggregated word dictionary instead of scanning all table texts.
+     */
+    dictionary?: DictionaryConfig;
+}
+
+export interface DictionaryConfig {
+    /** Name of the pre-aggregated dictionary table (e.g. 'hadiths_words') */
+    table: string;
+    /** Trigram similarity threshold for candidate selection (default: 0.3) */
+    threshold?: number;
+    /** Minimum document frequency (ndoc) for candidate words (default: 2) */
+    minNdoc?: number;
+    /** Optional levenshtein tie-breaker if fuzzystrmatch extension is available (default: false) */
+    useLevenshtein?: boolean;
+    /** Document frequency threshold above which FTS uses ORDER BY id DESC without ts_rank (default: 2000, #Turn12) */
+    frequentNdocThreshold?: number;
 }
 
 export interface SearchOptions {
@@ -105,6 +119,8 @@ export interface SearchOptions {
     abortSignal?: AbortSignal;
     /** If true, skips the expensive COUNT(*) OVER() calculation (v1.3.1+) */
     skipTotalCount?: boolean;
+    /** Optional ordering preference for FTS ('relevance' via ts_rank or 'recency' via id DESC, #Turn12) */
+    orderBy?: 'relevance' | 'recency';
 }
 
 /** Health status returned by TrigramSearchEngine.health() */
@@ -364,10 +380,16 @@ export class TrigramSearchEngine {
                     cacheHit: false,
                 });
 
-                // --- Cache Write ---
-                if (this.config.cacheProvider && ((results.pagination.total ?? 0) > 0 || results.data.length > 0)) {
+                // --- Cache Write (never cache fuzzy_skipped, fuzzy_timeout, or cancelled queries, #Turn10) ---
+                const skipCachePaths = ['fuzzy_skipped', 'fuzzy_timeout'];
+                const shouldCache = this.config.cacheProvider &&
+                    !skipCachePaths.includes(results.metadata?.path as string) &&
+                    !results.metadata?.aborted &&
+                    ((results.pagination.total ?? 0) > 0 || results.data.length > 0);
+
+                if (shouldCache) {
                     try {
-                        await this.config.cacheProvider.set(cacheKey, results, this.config.defaultTTL);
+                        await this.config.cacheProvider!.set(cacheKey, results, this.config.defaultTTL);
                     } catch (err) {
                         this.config.logger?.warn('cache set failed', { error: String(err) });
                     }
@@ -417,35 +439,134 @@ export class TrigramSearchEngine {
         }
 
         const { page = 1, limit = this.config.defaultLimit! } = options;
-        const internalController = new AbortController();
-
-        // Link the caller's signal into our own controller so that internalController.abort()
-        // (fired below when one branch wins) actually reaches BOTH in-flight queries, and the
-        // caller can still cancel everything by aborting their own signal (#B3). Previously,
-        // whenever options.abortSignal was set, queries used it directly instead of
-        // internalController.signal, making internalController.abort() a no-op and defeating
-        // Zombie Query Prevention for any caller that supplied its own signal.
-        if (options.abortSignal) {
-            if (options.abortSignal.aborted) internalController.abort();
-            else options.abortSignal.addEventListener('abort', () => internalController.abort(), { once: true });
-        }
-        const signal = internalController.signal;
 
         const emptyFor = (): SearchResult<T> => ({
             data: [],
             pagination: { page, limit, total: 0, totalPages: 0, hasNext: false, hasPrev: false },
         });
 
-        // Converts a "the other branch won and I got cancelled" rejection into an empty
-        // result so it can never win Promise.race by accident and discard a good result
-        // from the branch that's still running; a genuine query error still rejects (#B5).
+        // =========================================================================
+        // Path A: Deterministic Dictionary-Guided Routing (#Turn12)
+        // Activated whenever `dictionary` is configured.
+        // - Frequent queries (ndoc > frequentNdocThreshold) route to FTS with ORDER BY id DESC (recency)
+        // - Non-frequent queries route to FTS with ts_rank (relevance)
+        // - If FTS returns results, returns deterministically (no race with ILIKE)
+        // - If FTS returns 0 rows, ILIKE and Dictionary Fuzzy run concurrently in parallel
+        // =========================================================================
+        if (this.config.dictionary) {
+            let isFrequent = false;
+            const tokens = normalized.match(/[\p{L}\p{N}]+/gu) || [];
+            if (tokens.length > 0) {
+                const dictTable = SqlSanitizer.quoteIdentifier(this.config.dictionary.table, 'dictionary.table');
+                const thresholdN = this.config.dictionary.frequentNdocThreshold ?? 2000;
+                try {
+                    const freqRows = await this.adapter.query<{ max_ndoc: number }>(
+                        `SELECT max(ndoc) as max_ndoc FROM ${dictTable} WHERE word = ANY($1)`,
+                        [tokens],
+                        { signal: options.abortSignal },
+                    );
+                    if (Number(freqRows[0]?.max_ndoc || 0) > thresholdN) {
+                        isFrequent = true;
+                    }
+                } catch {
+                    // Ignore dictionary probe failure
+                }
+            }
+
+            // Run FTS first with deterministic ordering
+            let results = await this.ftsStrategy.search<T>(normalized, {
+                ...options,
+                orderBy: isFrequent ? 'recency' : 'relevance',
+            });
+            path = 'fts';
+
+            // If FTS returned 0 rows, run ILIKE and Dictionary Fuzzy concurrently (#Turn12)
+            if (results.data.length === 0) {
+                const isRu = language === 'ru';
+                const layoutQuery = isRu && /^[a-z0-9\s.,!?;:]+$/i.test(normalized) ? QueryProcessor.convertLayout(normalized) : null;
+
+                const [standardRes, dictRes, dictLayoutRes] = await Promise.all([
+                    this.standardSearch<T>(normalized, options),
+                    this.dictionaryFuzzySearch<T>(normalized, options),
+                    layoutQuery ? this.dictionaryFuzzySearch<T>(layoutQuery, options) : Promise.resolve(null),
+                ]);
+
+                if (dictRes && dictRes.data.length > 0) {
+                    results = dictRes;
+                    path = 'dictionary_fuzzy';
+                } else if (dictLayoutRes && dictLayoutRes.data.length > 0) {
+                    results = dictLayoutRes;
+                    path = 'dictionary_fuzzy';
+                } else if (standardRes && standardRes.data.length > 0) {
+                    results = standardRes;
+                    path = 'standard';
+                } else {
+                    // Fallback to text fuzzy and RU fallbacks
+                    const corrected = isRu && /^[a-z0-9\s.,!?;:]+$/i.test(normalized)
+                        ? QueryProcessor.convertLayout(normalized) : normalized;
+                    const transliterated = isRu ? QueryProcessor.transliterate(normalized) : normalized;
+
+                    const [fuzzyRes, layoutRes, translitRes] = await Promise.all([
+                        this.fuzzySearch<T>(normalized, options),
+                        corrected !== normalized ? this.fuzzySearch<T>(corrected, options) : null,
+                        transliterated !== normalized ? this.fuzzySearch<T>(transliterated, options) : null,
+                    ]);
+
+                    if (fuzzyRes.data.length > 0) {
+                        results = fuzzyRes;
+                        path = 'fuzzy';
+                    } else if (layoutRes && layoutRes.data.length > 0) {
+                        results = layoutRes;
+                        results.metadata = { ...results.metadata, correctedFrom: normalized };
+                        path = 'layout';
+                    } else if (translitRes && translitRes.data.length > 0) {
+                        results = translitRes;
+                        results.metadata = { ...results.metadata, transliteratedFrom: normalized };
+                        path = 'translit';
+                    } else {
+                        if (
+                            fuzzyRes.metadata?.path === 'fuzzy_timeout' ||
+                            layoutRes?.metadata?.path === 'fuzzy_timeout' ||
+                            translitRes?.metadata?.path === 'fuzzy_timeout'
+                        ) {
+                            path = 'fuzzy_timeout';
+                        } else if (
+                            fuzzyRes.metadata?.path === 'fuzzy_skipped' ||
+                            layoutRes?.metadata?.path === 'fuzzy_skipped' ||
+                            translitRes?.metadata?.path === 'fuzzy_skipped'
+                        ) {
+                            path = 'fuzzy_skipped';
+                        } else {
+                            path = 'none';
+                        }
+                    }
+                }
+            }
+
+            if (options.abortSignal?.aborted) {
+                results.metadata = { ...results.metadata, aborted: true };
+            } else {
+                results.metadata = { ...results.metadata, path };
+            }
+            return results;
+        }
+
+        // =========================================================================
+        // Path B: Classic Hedged Hybrid Execution (No Dictionary Configured)
+        // =========================================================================
+        const internalController = new AbortController();
+        if (options.abortSignal) {
+            if (options.abortSignal.aborted) internalController.abort();
+            else options.abortSignal.addEventListener('abort', () => internalController.abort(), { once: true });
+        }
+        const signal = internalController.signal;
+
         const guard = (p: Promise<SearchResult<T>>): Promise<SearchResult<T>> =>
             p.catch(err => {
                 if (isAbortError(err)) return emptyFor();
                 throw err;
             });
 
-        // Start FTS immediately, tagged with origin (#Turn10)
         const ftsGuarded = guard(this.ftsStrategy.search<T>(normalized, { ...options, abortSignal: signal }))
             .then(res => {
                 if (res.data.length > 0) internalController.abort();
@@ -459,13 +580,6 @@ export class TrigramSearchEngine {
             });
 
         let standardGuarded: Promise<{ res: SearchResult<T>; from: 'standard' }>;
-
-        // (#D2) Hedge instead of always racing both immediately: start standard only after
-        // a short delay, or right away if FTS has already come back empty -- whichever is
-        // first. This only pays off when ftsColumn is configured (a real index-backed FTS
-        // path); without it, FTS itself has to seq-scan, so there's no reason to expect it
-        // to reliably beat standard, and delaying standard would just add latency for
-        // nothing -- keep racing both immediately in that case, as before.
         if (this.config.ftsColumn) {
             standardGuarded = new Promise<{ res: SearchResult<T>; from: 'standard' }>((resolve) => {
                 let started = false;
@@ -474,14 +588,10 @@ export class TrigramSearchEngine {
                     started = true;
                     resolve(runStandard());
                 };
-
                 const timer = setTimeout(start, HYBRID_HEDGE_DELAY_MS);
-                timer.unref?.(); // don't keep the process alive on this alone
-
+                timer.unref?.();
                 ftsGuarded.then(({ res }) => {
                     clearTimeout(timer);
-                    // FTS found data: internalController.abort() already fired above, and
-                    // the race below resolves off ftsGuarded -- standard never needs to run.
                     if (res.data.length === 0) start();
                 });
             });
@@ -489,12 +599,9 @@ export class TrigramSearchEngine {
             standardGuarded = runStandard();
         }
 
-        // Optimization: race between FTS and Standard search (#1M). Both branches are
-        // guarded above, so this only rejects on a genuine (non-abort) query failure.
         const winner = await Promise.race([ftsGuarded, standardGuarded]);
         let results = winner.res;
 
-        // If the winner found nothing, we MUST wait for the other one
         if (results.data.length > 0) {
             path = winner.from;
         } else {
@@ -513,9 +620,6 @@ export class TrigramSearchEngine {
             }
         }
 
-        // Fuzzy and RU Fallbacks in parallel (#Turn6 Fix 1c)
-        // If FTS and standard search found nothing, run fuzzy and layout/transliteration fallbacks
-        // concurrently using Promise.all instead of sequential round trips.
         if (results.data.length === 0) {
             const isRu = language === 'ru';
             const corrected = isRu && /^[a-z0-9\s.,!?;:]+$/i.test(normalized)
@@ -638,6 +742,102 @@ export class TrigramSearchEngine {
     }
 
     /**
+     * Corrects misspelled query tokens against a pre-aggregated word dictionary table
+     * in a single lateral batch query and searches using FTS (#Turn11).
+     */
+    private async dictionaryFuzzySearch<T>(
+        query: string,
+        options: SearchOptions,
+    ): Promise<SearchResult<T> | null> {
+        if (!this.config.dictionary) return null;
+
+        const dict = this.config.dictionary;
+        const dictTable = SqlSanitizer.quoteIdentifier(dict.table, 'dictionary.table');
+        const threshold = dict.threshold ?? 0.3;
+        const minNdoc = dict.minNdoc ?? 2;
+        const useLev = Boolean(dict.useLevenshtein);
+
+        // Extract tokens (letters, digits, Unicode word characters)
+        const tokens = query.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+        if (tokens.length === 0) return null;
+
+        const levFilter = useLev ? 'AND levenshtein_less_equal(w2.word, t.tok, 2) <= 2' : '';
+
+        const sql = `
+            SELECT 
+                t.ord, 
+                t.tok, 
+                exact.word AS exact_word, 
+                c.word AS fuzzy_word,
+                COALESCE(exact.word, c.word, t.tok) AS final_word
+            FROM unnest($1::text[]) WITH ORDINALITY AS t(tok, ord)
+            LEFT JOIN LATERAL (
+                SELECT w.word FROM ${dictTable} w
+                WHERE w.word = t.tok
+                LIMIT 1
+            ) exact ON true
+            LEFT JOIN LATERAL (
+                SELECT w.word FROM (
+                    SELECT w2.word, w2.ndoc, similarity(w2.word, t.tok) AS sim
+                    FROM ${dictTable} w2
+                    WHERE exact.word IS NULL
+                      AND length(t.tok) >= 3
+                      AND w2.word % t.tok
+                      AND w2.ndoc >= $2
+                      AND abs(length(w2.word) - length(t.tok)) <= 2
+                      ${levFilter}
+                    ORDER BY similarity(w2.word, t.tok) DESC
+                    LIMIT 20
+                ) w
+                ORDER BY (w.sim + 0.002 * ln(greatest(w.ndoc, 1))) DESC
+                LIMIT 1
+            ) c ON exact.word IS NULL
+            ORDER BY t.ord;
+        `;
+
+        try {
+            const startDb = Date.now();
+            const rows = await this.adapter.query<{
+                ord: number;
+                tok: string;
+                exact_word: string | null;
+                fuzzy_word: string | null;
+                final_word: string;
+            }>(sql, [tokens, minNdoc], {
+                signal: options.abortSignal,
+                settings: { 'pg_trgm.similarity_threshold': String(threshold) },
+            });
+            this.metrics.recordDbLatency(Date.now() - startDb);
+
+            const hasCorrection = rows.some(r => r.fuzzy_word && r.fuzzy_word !== r.tok);
+            if (!hasCorrection) {
+                return null;
+            }
+
+            const correctedQuery = rows.map(r => r.final_word).join(' ');
+            if (correctedQuery === query) {
+                return null;
+            }
+
+            // Run FTS on corrected query
+            const ftsRes = await this.ftsStrategy.search<T>(correctedQuery, options);
+            if (ftsRes.data.length > 0) {
+                ftsRes.metadata = {
+                    ...ftsRes.metadata,
+                    correctedFrom: options.query,
+                    path: 'dictionary_fuzzy',
+                };
+                return ftsRes;
+            }
+            return null;
+        } catch (err) {
+            if (isAbortError(err)) throw err;
+            this.config.logger?.warn('dictionaryFuzzySearch failed', { error: String(err) });
+            return null;
+        }
+    }
+
+    /**
      * Performs a fuzzy word-similarity search using pg_trgm.
      */
     private async fuzzySearch<T>(query: string, options: SearchOptions): Promise<SearchResult<T>> {
@@ -722,8 +922,10 @@ export class TrigramSearchEngine {
             `;
 
             const timeoutMs = this.config.fuzzyTimeoutMs ?? 2000;
-            const timeoutSig = timeoutSignal(timeoutMs);
-            const combinedSignal = anySignal([options.abortSignal, timeoutSig]);
+            const timeoutSig = AbortSignal.timeout(timeoutMs);
+            const combinedSignal = options.abortSignal
+                ? AbortSignal.any([options.abortSignal, timeoutSig])
+                : timeoutSig;
 
             const startDb = Date.now();
             try {
@@ -784,12 +986,10 @@ export class TrigramSearchEngine {
     /**
      * Pre-warms database connections and relcache/catcache on the configured table
      * to eliminate cold-start spikes (#Turn6, #Turn9, #Turn10).
-     * Clamped to pool max (maxConnections).
      */
     async warmup(expectedConcurrency?: number): Promise<void> {
         const concurrency = expectedConcurrency ?? this.config.expectedConcurrency ?? 10;
-        const max = this.config.maxConnections ?? 20;
-        const connections = Math.min(2 * concurrency, max);
+        const connections = 2 * concurrency;
         const table = SqlSanitizer.quoteIdentifier(this.config.tableName, 'tableName');
         await this.adapter.warmup?.(connections, `SELECT 1 FROM ${table} LIMIT 1`);
     }
