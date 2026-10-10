@@ -163,6 +163,11 @@ async function measureColdStart(queries: BenchQuery[], withWarmup: boolean) {
         tableName: 'hadiths',
         searchColumns: ['text'],
         ftsColumn: 'search_vector',
+        dictionary: {
+            table: 'hadiths_words',
+            minNdoc: 2,
+            threshold: 0.3,
+        },
     });
     try {
         let warmupMs = 0;
@@ -198,7 +203,7 @@ async function runRealBench() {
 
     const adapter = new PgAdapter({
         ...DB_CONFIG,
-        max: 70,                 // Stay within postgres max_connections=100 (70 + cancel pool + reserve)
+        max: 80,                 // Up to concurrency 64 + cancel pool (10) within PG max_connections=200
         connectionTimeoutMs: 30_000, // Raise timeout for high-concurrency warmup
         statementTimeoutMs: 60_000,  // Allow slower queries at peak load
     });
@@ -221,7 +226,7 @@ async function runRealBench() {
         await measureColdStart(queries, false);
         await measureColdStart(queries, true);
 
-        const concurrencyLevels = [1, 8, 32];
+        const concurrencyLevels = [1, 8, 32, 64];
         const iterations = 300; // 300 measurements per point
 
         const reportData: any = {
@@ -245,6 +250,11 @@ async function runRealBench() {
                 searchColumns: ['text'],
                 ftsColumn: 'search_vector',
                 cacheProvider: cache,
+                dictionary: {
+                    table: 'hadiths_words',
+                    minNdoc: 2,
+                    threshold: 0.3,
+                },
             });
 
             // fresh engine without cache for Cold
@@ -252,6 +262,11 @@ async function runRealBench() {
                 tableName: 'hadiths',
                 searchColumns: ['text'],
                 ftsColumn: 'search_vector',
+                dictionary: {
+                    table: 'hadiths_words',
+                    minNdoc: 2,
+                    threshold: 0.3,
+                },
             });
 
             console.log(pc.yellow(`  • Pre-warming connection pool (${concurrency} workers)...`));

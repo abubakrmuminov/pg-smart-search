@@ -1,0 +1,180 @@
+#!/usr/bin/env node
+import { Pool } from 'pg';
+import pc from 'picocolors';
+import { performance } from 'perf_hooks';
+import { SqlSanitizer } from '../core/sql-sanitizer';
+
+export interface DictCreateOptions {
+    table: string;
+    column: string;
+    output?: string;
+    language?: string;
+    minLength?: number;
+    minNdoc?: number;
+    host?: string;
+    port?: number;
+    user?: string;
+    password?: string;
+    database?: string;
+}
+
+export async function createDictionary(options: DictCreateOptions): Promise<void> {
+    const {
+        table,
+        column,
+        output = `${table}_words`,
+        language = 'simple',
+        minLength = 3,
+        minNdoc = 2,
+    } = options;
+
+    if (!table || !column) {
+        throw new Error('Both --table and --column options are required.');
+    }
+
+    const pool = new Pool({
+        host: options.host || process.env.PG_HOST || 'localhost',
+        port: options.port || Number(process.env.PG_PORT) || 5433,
+        user: options.user || process.env.PG_USER || 'bench',
+        password: options.password || process.env.PG_PASSWORD || 'bench',
+        database: options.database || process.env.PG_DATABASE || 'bench',
+    });
+
+    const client = await pool.connect();
+    const t0 = performance.now();
+
+    try {
+        console.log(pc.bold(pc.cyan('\n📚 pg-smart-search: Zero-Downtime Dictionary Creator')));
+        console.log(pc.dim(`   Source: ${table}.${column} | Lang: ${language} | Output: ${output}\n`));
+
+        // Sanitized identifiers
+        const finalName = output.replace(/[^a-zA-Z0-9_]/g, '');
+        const tempName = `${finalName}_new`;
+        const finalIndexName = `idx_${finalName}_trgm`;
+        const tempIndexName = `idx_${tempName}_trgm`;
+
+        const quotedSourceTable = SqlSanitizer.quoteIdentifier(table, 'table');
+        const quotedSourceCol = SqlSanitizer.quoteIdentifier(column, 'column');
+        const quotedFinalTable = SqlSanitizer.quoteIdentifier(finalName, 'output');
+        const quotedTempTable = SqlSanitizer.quoteIdentifier(tempName, 'temp_output');
+
+        // Step 0: Ensure pg_trgm extension exists
+        await client.query('CREATE EXTENSION IF NOT EXISTS pg_trgm;');
+
+        // Clean any leftover staging table or index
+        await client.query(`DROP TABLE IF EXISTS ${quotedTempTable} CASCADE;`);
+
+        // Step 1: Create staging table via ts_stat with unstemmed 'simple' config
+        // Note: 'simple' is mandatory so the dictionary contains natural words rather than stems
+        const dictConfig = (language && language !== 'simple') ? 'simple' : 'simple';
+        console.log(pc.yellow(`1/5 Creating staging table ${tempName} via ts_stat (config: ${dictConfig})...`));
+        const s1 = performance.now();
+        const statQuery = `
+            CREATE TABLE ${quotedTempTable} AS
+            SELECT word, ndoc
+            FROM ts_stat('SELECT to_tsvector(' || quote_literal('${dictConfig}') || ', ' || quote_ident('${column}') || ') FROM ' || quote_ident('${table}'));
+        `;
+        await client.query(statQuery);
+        console.log(pc.green(`   ✓ Staging table created in ${((performance.now() - s1) / 1000).toFixed(2)}s`));
+
+        // Step 2: Clean tokens
+        console.log(pc.yellow(`2/5 Filtering tokens (alpha only, length >= ${minLength}, ndoc >= ${minNdoc})...`));
+        const s2 = performance.now();
+        await client.query(`
+            DELETE FROM ${quotedTempTable}
+            WHERE NOT (word ~ '^[[:alpha:]]+$' AND length(word) >= ${Number(minLength)} AND ndoc >= ${Number(minNdoc)});
+        `);
+        console.log(pc.green(`   ✓ Cleaned in ${((performance.now() - s2) / 1000).toFixed(2)}s`));
+
+        // Step 3: Create GIN Trigram index and B-Tree index on staging table
+        console.log(pc.yellow(`3/5 Building GIN trigram and B-Tree indexes on ${tempName}...`));
+        const s3 = performance.now();
+        await client.query(`
+            CREATE INDEX ${tempIndexName} ON ${quotedTempTable} USING gin (word gin_trgm_ops);
+        `);
+        const tempBtreeName = `idx_${tempName}_word`;
+        const finalBtreeName = `idx_${finalName}_word`;
+        await client.query(`
+            CREATE UNIQUE INDEX ${tempBtreeName} ON ${quotedTempTable} (word);
+        `);
+        console.log(pc.green(`   ✓ Indexes built in ${((performance.now() - s3) / 1000).toFixed(2)}s`));
+
+        // Step 4: ANALYZE staging table before swap (#Turn12)
+        console.log(pc.yellow(`4/5 Running ANALYZE on staging table ${tempName} before swap...`));
+        await client.query(`ANALYZE ${quotedTempTable};`);
+
+        // Step 5: Atomic zero-downtime swap with lock_timeout (#Turn12)
+        console.log(pc.yellow(`5/5 Performing atomic zero-downtime table and index swap...`));
+        const s5 = performance.now();
+        await client.query(`
+            BEGIN;
+            SET LOCAL lock_timeout = '2s';
+            DROP TABLE IF EXISTS ${quotedFinalTable} CASCADE;
+            DROP INDEX IF EXISTS ${finalIndexName};
+            DROP INDEX IF EXISTS ${finalBtreeName};
+            ALTER TABLE ${quotedTempTable} RENAME TO ${finalName};
+            ALTER INDEX ${tempIndexName} RENAME TO ${finalIndexName};
+            ALTER INDEX ${tempBtreeName} RENAME TO ${finalBtreeName};
+            COMMIT;
+        `);
+        console.log(pc.green(`   ✓ Atomic swap completed in ${((performance.now() - s5)).toFixed(2)}ms`));
+
+        // Stats
+        const countRes = await client.query(`SELECT COUNT(*) as cnt FROM ${quotedFinalTable};`);
+        const sizeRes = await client.query(`
+            SELECT 
+                pg_size_pretty(pg_relation_size('${quotedFinalTable}')) as table_size,
+                pg_size_pretty(pg_total_relation_size('${quotedFinalTable}')) as total_size;
+        `);
+
+        const totalElapsed = ((performance.now() - t0) / 1000).toFixed(2);
+        console.log(pc.bold(pc.green(`\n🎉 Dictionary created successfully in ${totalElapsed}s!`)));
+        console.log(`   Table:      ${finalName}`);
+        console.log(`   Words:      ${Number(countRes.rows[0].cnt).toLocaleString()}`);
+        console.log(`   Table Size: ${sizeRes.rows[0].table_size}`);
+        console.log(`   Total Size: ${sizeRes.rows[0].total_size}`);
+
+    } finally {
+        client.release();
+        await pool.end();
+    }
+}
+
+// CLI argument parsing
+function parseArgs(): DictCreateOptions | null {
+    const args = process.argv.slice(2);
+    const options: Partial<DictCreateOptions> = {};
+
+    for (let i = 0; i < args.length; i++) {
+        const arg = args[i];
+        if (arg === '--table' && args[i + 1]) options.table = args[++i];
+        else if (arg === '--column' && args[i + 1]) options.column = args[++i];
+        else if (arg === '--output' && args[i + 1]) options.output = args[++i];
+        else if (arg === '--language' && args[i + 1]) options.language = args[++i];
+        else if (arg === '--min-length' && args[i + 1]) options.minLength = parseInt(args[++i], 10);
+        else if (arg === '--min-ndoc' && args[i + 1]) options.minNdoc = parseInt(args[++i], 10);
+        else if (arg === '--host' && args[i + 1]) options.host = args[++i];
+        else if (arg === '--port' && args[i + 1]) options.port = parseInt(args[++i], 10);
+        else if (arg === '--user' && args[i + 1]) options.user = args[++i];
+        else if (arg === '--password' && args[i + 1]) options.password = args[++i];
+        else if (arg === '--database' && args[i + 1]) options.database = args[++i];
+    }
+
+    if (!options.table || !options.column) {
+        return null;
+    }
+    return options as DictCreateOptions;
+}
+
+if (require.main === module) {
+    const opts = parseArgs();
+    if (!opts) {
+        console.log(pc.red('Error: Missing required arguments.'));
+        console.log('Usage: pg-smart-search dict:create --table <tbl> --column <col> [--output <dict_tbl>] [--language <simple|english|russian>] [--min-ndoc <2>]');
+        process.exit(1);
+    }
+    createDictionary(opts).catch((err) => {
+        console.error(pc.red(`\n❌ Dictionary creation failed: ${err.message}`));
+        process.exit(1);
+    });
+}

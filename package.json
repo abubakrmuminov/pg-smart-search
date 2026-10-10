@@ -23,6 +23,7 @@
     "test:e2e": "./scripts/test-e2e.sh",
     "example": "ts-node examples/basic-usage.ts",
     "init": "ts-node src/cli/init.ts",
+    "dict:create": "ts-node src/cli/dict.ts",
     "bench": "ts-node src/cli/bench.ts",
     "bench:real": "ts-node src/cli/bench-real.ts",
     "bench:explain": "ts-node src/cli/bench-explain.ts",
