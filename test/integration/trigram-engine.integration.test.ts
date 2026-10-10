@@ -64,6 +64,21 @@ describe('🚀 Integration: TrigramSearchEngine Live DB', () => {
             CREATE INDEX IF NOT EXISTS idx_test_products_fts ON test_products USING GIN (search_vector);
         `);
 
+        // Create mock dictionary table for dictionary search tests (#Turn12)
+        await pool.query(`
+            CREATE TABLE IF NOT EXISTS test_products_words (
+                word TEXT PRIMARY KEY,
+                ndoc INT
+            );
+            INSERT INTO test_products_words (word, ndoc) VALUES
+            ('headphones', 10),
+            ('wireless', 10),
+            ('keyboard', 10),
+            ('mechanical', 10)
+            ON CONFLICT (word) DO NOTHING;
+            CREATE INDEX IF NOT EXISTS idx_test_products_words_trgm ON test_products_words USING GIN (word gin_trgm_ops);
+        `);
+
         // Initialize Engine
         engine = new TrigramSearchEngine(new TestPgAdapter(pool), {
             tableName: 'test_products',
@@ -83,6 +98,7 @@ describe('🚀 Integration: TrigramSearchEngine Live DB', () => {
 
     afterAll(async () => {
         if (pool) {
+            await pool.query('DROP TABLE IF EXISTS test_products_words;');
             await pool.query('DROP TABLE IF EXISTS test_products;');
             await pool.end();
         }
@@ -186,5 +202,26 @@ describe('🚀 Integration: TrigramSearchEngine Live DB', () => {
         // The second page must contain rows with id > lastId
         expect(result2.data.length).toBe(2);
         expect((result2.data[0] as any).id).toBeGreaterThan(lastId);
+    });
+
+    it('corrects typo via dictionary and returns non-empty result with correctedFrom and path dictionary_fuzzy (#Turn12)', async () => {
+        const dictEngine = new TrigramSearchEngine(new TestPgAdapter(pool), {
+            tableName: 'test_products',
+            searchColumns: ['name', 'description'],
+            tier: SearchTier.STANDARD,
+            ftsColumn: 'search_vector',
+            dictionary: {
+                table: 'test_products_words',
+                threshold: 0.3,
+                minNdoc: 2,
+            },
+        });
+
+        // 'headphnoes' is a typo for 'headphones'
+        const result = await dictEngine.search({ query: 'headphnoes' });
+        expect(result.data.length).toBeGreaterThan(0);
+        expect((result.data[0] as any).name).toBe('Wireless Headphones');
+        expect(result.metadata?.path).toBe('dictionary_fuzzy');
+        expect(result.metadata?.correctedFrom).toBe('headphnoes');
     });
 });
