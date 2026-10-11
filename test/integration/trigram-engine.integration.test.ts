@@ -50,6 +50,7 @@ describe('🚀 Integration: TrigramSearchEngine Live DB', () => {
             ('Wireless Headphones', 'Fast Bluetooth 5.0 connection, ANC', 'en'),
             ('Mechanical Keyboard', 'RGB, Outemu Blue switches', 'en'),
             ('Gaming Mouse', '10000 DPI, ergonomic design', 'en'),
+            ('Special Gadget', 'Contains rareword and keyboard and frequentword', 'en'),
             ('Беспроводные наушники', 'Отличный звук и шумоподавление', 'ru')
         `);
 
@@ -74,7 +75,9 @@ describe('🚀 Integration: TrigramSearchEngine Live DB', () => {
             ('headphones', 10),
             ('wireless', 10),
             ('keyboard', 10),
-            ('mechanical', 10)
+            ('mechanical', 10),
+            ('rareword', 1),
+            ('frequentword', 30000)
             ON CONFLICT (word) DO NOTHING;
             CREATE INDEX IF NOT EXISTS idx_test_products_words_trgm ON test_products_words USING GIN (word gin_trgm_ops);
         `);
@@ -223,5 +226,49 @@ describe('🚀 Integration: TrigramSearchEngine Live DB', () => {
         expect((result.data[0] as any).name).toBe('Wireless Headphones');
         expect(result.metadata?.path).toBe('dictionary_fuzzy');
         expect(result.metadata?.correctedFrom).toBe('headphnoes');
+    });
+
+    it('rare valid word (ndoc=1) in multi-word query remains untouched by dictionary (#Turn13)', async () => {
+        const dictEngine = new TrigramSearchEngine(new TestPgAdapter(pool), {
+            tableName: 'test_products',
+            searchColumns: ['name', 'description'],
+            tier: SearchTier.STANDARD,
+            ftsColumn: 'search_vector',
+            dictionary: {
+                table: 'test_products_words',
+                threshold: 0.3,
+                minNdoc: 2,
+            },
+        });
+
+        // 'rareword' has ndoc=1 (in dict for exact match), 'keybord' is a typo for 'keyboard'
+        const result = await dictEngine.search({ query: 'rareword keybord' });
+        expect(result.data.length).toBeGreaterThan(0);
+        expect((result.data[0] as any).name).toBe('Special Gadget');
+        expect(result.metadata?.path).toBe('dictionary_fuzzy');
+        // 'rareword' was preserved as-is, 'keybord' corrected to 'keyboard'
+        expect(result.metadata?.correctedFrom).toBe('rareword keybord');
+    });
+
+    it('frequent + rare word query executes quickly without backward pkey scan (#Turn13)', async () => {
+        const dictEngine = new TrigramSearchEngine(new TestPgAdapter(pool), {
+            tableName: 'test_products',
+            searchColumns: ['name', 'description'],
+            tier: SearchTier.STANDARD,
+            ftsColumn: 'search_vector',
+            dictionary: {
+                table: 'test_products_words',
+                threshold: 0.3,
+                minNdoc: 2,
+            },
+        });
+
+        const start = Date.now();
+        const result = await dictEngine.search({ query: 'frequentword rareword' });
+        const duration = Date.now() - start;
+
+        expect(duration).toBeLessThan(500); // Strict time limit < 500 ms
+        expect(result.data.length).toBeGreaterThan(0);
+        expect((result.data[0] as any).name).toBe('Special Gadget');
     });
 });

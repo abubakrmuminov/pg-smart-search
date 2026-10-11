@@ -843,8 +843,8 @@ describe('TrigramSearchEngine — path metadata & warmup (#Turn6 & #Turn10)', ()
                 // Dictionary correction batch query
                 if (sql.includes('unnest($1::text[]) WITH ORDINALITY')) {
                     return Promise.resolve([
-                        { ord: 1, tok: 'psotgresql', exact_word: null, fuzzy_word: 'postgresql', final_word: 'postgresql' },
-                        { ord: 2, tok: 'saerch', exact_word: null, fuzzy_word: 'search', final_word: 'search' },
+                        { ord: 1, tok: 'psotgresql', exact_word: null, candidates: [{ word: 'postgresql', ndoc: 10, sim: 0.8 }] },
+                        { ord: 2, tok: 'saerch', exact_word: null, candidates: [{ word: 'search', ndoc: 10, sim: 0.8 }] },
                     ]);
                 }
                 return Promise.resolve([]);
@@ -866,12 +866,12 @@ describe('TrigramSearchEngine — path metadata & warmup (#Turn6 & #Turn10)', ()
             expect(res.data.length).toBe(1);
             expect(res.metadata?.path).toBe('dictionary_fuzzy');
             expect(res.metadata?.correctedFrom).toBe('psotgresql saerch');
-            // Check that dictionary query was called with tokens array and minNdoc
+            // Check that dictionary query was called with tokens array and minNdoc, threshold 0.2 for short tokens <= 6 chars
             expect(query).toHaveBeenCalledWith(
                 expect.stringContaining('unnest($1::text[]) WITH ORDINALITY'),
                 [['psotgresql', 'saerch'], 2],
                 expect.objectContaining({
-                    settings: { 'pg_trgm.similarity_threshold': '0.3' },
+                    settings: { 'pg_trgm.similarity_threshold': '0.2' },
                 }),
             );
         });
@@ -880,8 +880,8 @@ describe('TrigramSearchEngine — path metadata & warmup (#Turn6 & #Turn10)', ()
             const query = jest.fn().mockImplementation((sql: string, params: unknown[]) => {
                 if (sql.includes('unnest($1::text[]) WITH ORDINALITY')) {
                     return Promise.resolve([
-                        { ord: 1, tok: 'valid', exact_word: 'valid', fuzzy_word: null, final_word: 'valid' },
-                        { ord: 2, tok: 'typoo', exact_word: null, fuzzy_word: 'typo', final_word: 'typo' },
+                        { ord: 1, tok: 'valid', exact_word: 'valid', candidates: null },
+                        { ord: 2, tok: 'typoo', exact_word: null, candidates: [{ word: 'typo', ndoc: 10, sim: 0.8 }] },
                     ]);
                 }
                 if (sql.includes('to_tsvector') && params && params[0] === 'valid typo') {

@@ -119,8 +119,8 @@ export interface SearchOptions {
     abortSignal?: AbortSignal;
     /** If true, skips the expensive COUNT(*) OVER() calculation (v1.3.1+) */
     skipTotalCount?: boolean;
-    /** Optional ordering preference for FTS ('relevance' via ts_rank or 'recency' via id DESC, #Turn12) */
-    orderBy?: 'relevance' | 'recency';
+    /** Optional ordering preference for FTS ('relevance' via ts_rank, 'recency' via (id + 0) DESC, or 'auto', #Turn12, #Turn13) */
+    orderBy?: 'relevance' | 'recency' | 'auto';
 }
 
 /** Health status returned by TrigramSearchEngine.health() */
@@ -426,7 +426,7 @@ export class TrigramSearchEngine {
         options: SearchOptions,
         language: string,
     ): Promise<SearchResult<T>> {
-        let path: string = 'none';
+        let path: string = 'miss';
 
         // Keyset pagination is only well-defined against the id-ordered standard path:
         // FTS/fuzzy ranking sorts by relevance, so racing them under a cursor would
@@ -454,31 +454,48 @@ export class TrigramSearchEngine {
         // - If FTS returns 0 rows, ILIKE and Dictionary Fuzzy run concurrently in parallel
         // =========================================================================
         if (this.config.dictionary) {
-            let isFrequent = false;
-            const tokens = normalized.match(/[\p{L}\p{N}]+/gu) || [];
-            if (tokens.length > 0) {
-                const dictTable = SqlSanitizer.quoteIdentifier(this.config.dictionary.table, 'dictionary.table');
-                const thresholdN = this.config.dictionary.frequentNdocThreshold ?? 2000;
-                try {
-                    const freqRows = await this.adapter.query<{ max_ndoc: number }>(
-                        `SELECT max(ndoc) as max_ndoc FROM ${dictTable} WHERE word = ANY($1)`,
-                        [tokens],
-                        { signal: options.abortSignal },
-                    );
-                    if (Number(freqRows[0]?.max_ndoc || 0) > thresholdN) {
-                        isFrequent = true;
+            let effectiveOrderBy: 'recency' | 'relevance';
+            if (options.orderBy === 'recency') {
+                effectiveOrderBy = 'recency';
+            } else if (options.orderBy === 'relevance') {
+                effectiveOrderBy = 'relevance';
+            } else {
+                // 'auto' mode (default):
+                let isFrequent = false;
+                const tokens = normalized.match(/[\p{L}\p{N}]+/gu) || [];
+                const hasFilters = (options.filters && Object.keys(options.filters).length > 0) ||
+                    Boolean(this.config.languageColumn && options.language);
+
+                // Route to recency only if ALL tokens are frequent and there are no selective filters (#Turn13)
+                if (tokens.length > 0 && !hasFilters) {
+                    const dictTable = SqlSanitizer.quoteIdentifier(this.config.dictionary.table, 'dictionary.table');
+                    const thresholdN = this.config.dictionary.frequentNdocThreshold ?? 2000;
+                    try {
+                        const freqRows = await this.adapter.query<{ token_count: number; min_ndoc: number }>(
+                            `SELECT count(*)::int as token_count, min(ndoc)::int as min_ndoc FROM ${dictTable} WHERE word = ANY($1)`,
+                            [tokens],
+                            { signal: options.abortSignal },
+                        );
+                        if (
+                            freqRows[0] &&
+                            Number(freqRows[0].token_count) === tokens.length &&
+                            Number(freqRows[0].min_ndoc) > thresholdN
+                        ) {
+                            isFrequent = true;
+                        }
+                    } catch {
+                        // Ignore dictionary probe failure
                     }
-                } catch {
-                    // Ignore dictionary probe failure
                 }
+                effectiveOrderBy = isFrequent ? 'recency' : 'relevance';
             }
 
             // Run FTS first with deterministic ordering
             let results = await this.ftsStrategy.search<T>(normalized, {
                 ...options,
-                orderBy: isFrequent ? 'recency' : 'relevance',
+                orderBy: effectiveOrderBy,
             });
-            path = 'fts';
+            path = effectiveOrderBy === 'recency' ? 'fts_recency' : 'fts_relevance';
 
             // If FTS returned 0 rows, run ILIKE and Dictionary Fuzzy concurrently (#Turn12)
             if (results.data.length === 0) {
@@ -537,7 +554,7 @@ export class TrigramSearchEngine {
                         ) {
                             path = 'fuzzy_skipped';
                         } else {
-                            path = 'none';
+                            path = 'miss';
                         }
                     }
                 }
@@ -657,7 +674,7 @@ export class TrigramSearchEngine {
                 ) {
                     path = 'fuzzy_skipped';
                 } else {
-                    path = 'none';
+                    path = 'miss';
                 }
             }
         }
@@ -753,7 +770,6 @@ export class TrigramSearchEngine {
 
         const dict = this.config.dictionary;
         const dictTable = SqlSanitizer.quoteIdentifier(dict.table, 'dictionary.table');
-        const threshold = dict.threshold ?? 0.3;
         const minNdoc = dict.minNdoc ?? 2;
         const useLev = Boolean(dict.useLevenshtein);
 
@@ -762,14 +778,15 @@ export class TrigramSearchEngine {
         if (tokens.length === 0) return null;
 
         const levFilter = useLev ? 'AND levenshtein_less_equal(w2.word, t.tok, 2) <= 2' : '';
+        // Dynamic threshold: 0.2 for short tokens <= 6 chars, otherwise configured threshold or 0.3 (#Turn13)
+        const threshold = tokens.some(t => t.length <= 6) ? 0.2 : (dict.threshold ?? 0.3);
 
         const sql = `
             SELECT 
                 t.ord, 
                 t.tok, 
                 exact.word AS exact_word, 
-                c.word AS fuzzy_word,
-                COALESCE(exact.word, c.word, t.tok) AS final_word
+                c.candidates
             FROM unnest($1::text[]) WITH ORDINALITY AS t(tok, ord)
             LEFT JOIN LATERAL (
                 SELECT w.word FROM ${dictTable} w
@@ -777,7 +794,8 @@ export class TrigramSearchEngine {
                 LIMIT 1
             ) exact ON true
             LEFT JOIN LATERAL (
-                SELECT w.word FROM (
+                SELECT json_agg(json_build_object('word', w.word, 'ndoc', w.ndoc, 'sim', w.sim)) AS candidates
+                FROM (
                     SELECT w2.word, w2.ndoc, similarity(w2.word, t.tok) AS sim
                     FROM ${dictTable} w2
                     WHERE exact.word IS NULL
@@ -787,10 +805,8 @@ export class TrigramSearchEngine {
                       AND abs(length(w2.word) - length(t.tok)) <= 2
                       ${levFilter}
                     ORDER BY similarity(w2.word, t.tok) DESC
-                    LIMIT 20
+                    LIMIT 30
                 ) w
-                ORDER BY (w.sim + 0.002 * ln(greatest(w.ndoc, 1))) DESC
-                LIMIT 1
             ) c ON exact.word IS NULL
             ORDER BY t.ord;
         `;
@@ -801,20 +817,57 @@ export class TrigramSearchEngine {
                 ord: number;
                 tok: string;
                 exact_word: string | null;
-                fuzzy_word: string | null;
-                final_word: string;
+                candidates: { word: string; ndoc: number; sim: number }[] | null;
             }>(sql, [tokens, minNdoc], {
                 signal: options.abortSignal,
                 settings: { 'pg_trgm.similarity_threshold': String(threshold) },
             });
             this.metrics.recordDbLatency(Date.now() - startDb);
 
-            const hasCorrection = rows.some(r => r.fuzzy_word && r.fuzzy_word !== r.tok);
+            let hasCorrection = false;
+            const finalTokens: string[] = [];
+
+            for (const r of rows) {
+                if (r.exact_word) {
+                    finalTokens.push(r.exact_word);
+                    continue;
+                }
+
+                const rawCandidates = r.candidates || [];
+                const maxOsa = r.tok.length <= 4 ? 1 : 2;
+                const filtered = rawCandidates
+                    .map(c => ({
+                        word: c.word,
+                        ndoc: Number(c.ndoc),
+                        sim: Number(c.sim),
+                        osa: QueryProcessor.osaDistance(r.tok, c.word),
+                    }))
+                    .filter(c => c.osa <= maxOsa);
+
+                if (filtered.length === 0) {
+                    finalTokens.push(r.tok);
+                    continue;
+                }
+
+                // Sort: osa ASC, ndoc DESC, sim DESC (#Turn13)
+                filtered.sort((a, b) => {
+                    if (a.osa !== b.osa) return a.osa - b.osa;
+                    if (b.ndoc !== a.ndoc) return b.ndoc - a.ndoc;
+                    return b.sim - a.sim;
+                });
+
+                const best = filtered[0].word;
+                if (best !== r.tok) {
+                    hasCorrection = true;
+                }
+                finalTokens.push(best);
+            }
+
             if (!hasCorrection) {
                 return null;
             }
 
-            const correctedQuery = rows.map(r => r.final_word).join(' ');
+            const correctedQuery = finalTokens.join(' ');
             if (correctedQuery === query) {
                 return null;
             }
