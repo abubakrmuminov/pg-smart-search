@@ -132,21 +132,38 @@ async function runConcurrentBench(
     return { latencies, samples, elapsed };
 }
 
-function reportBreakdown(samples: Sample[], key: 'category' | 'path') {
+import { execSync } from 'child_process';
+
+function getDockerStats(): string {
+    try {
+        const out = execSync('docker stats pg-bench-db --no-stream --format "CPU: {{.CPUPerc}} | Mem: {{.MemUsage}} ({{.MemPerc}})"', { encoding: 'utf-8', timeout: 3000 });
+        return out.trim();
+    } catch {
+        return 'N/A';
+    }
+}
+
+function reportBreakdown(samples: Sample[], key: 'category' | 'path'): Record<string, { count: number; p50: number; p95: number; p99: number }> {
     const groups = new Map<string, number[]>();
     for (const s of samples) {
         const k = s[key];
         if (!groups.has(k)) groups.set(k, []);
         groups.get(k)!.push(s.ms);
     }
+    const result: Record<string, { count: number; p50: number; p95: number; p99: number }> = {};
     for (const [k, arr] of groups) {
         arr.sort((a, b) => a - b);
+        const p50 = parseFloat(getPercentile(arr, 50).toFixed(1));
+        const p95 = parseFloat(getPercentile(arr, 95).toFixed(1));
+        const p99 = parseFloat(getPercentile(arr, 99).toFixed(1));
+        result[k] = { count: arr.length, p50, p95, p99 };
         console.log(
             pc.dim(
-                `     ${k.padEnd(10)} n=${String(arr.length).padStart(4)}  p50=${getPercentile(arr, 50).toFixed(1)}ms  p95=${getPercentile(arr, 95).toFixed(1)}ms  p99=${getPercentile(arr, 99).toFixed(1)}ms`,
+                `     ${k.padEnd(18)} count=${String(arr.length).padStart(4)}  p50=${p50.toFixed(1)}ms  p95=${p95.toFixed(1)}ms  p99=${p99.toFixed(1)}ms`,
             ),
         );
     }
+    return result;
 }
 
 const DB_CONFIG = {
@@ -294,9 +311,14 @@ async function runRealBench() {
 
             console.log(pc.dim(`    Cold Avg: ${coldAvg.toFixed(2)}ms | p50: ${coldP50.toFixed(2)}ms | p95: ${coldP95.toFixed(2)}ms | p99: ${coldP99.toFixed(2)}ms | Throughput: ${coldThroughput} req/sec`));
             console.log(pc.dim('    Breakdown by Category:'));
-            reportBreakdown(coldRes.samples, 'category');
+            const catStats = reportBreakdown(coldRes.samples, 'category');
             console.log(pc.dim('    Breakdown by Execution Path:'));
-            reportBreakdown(coldRes.samples, 'path');
+            const pathStats = reportBreakdown(coldRes.samples, 'path');
+            const dockerStats = getDockerStats();
+            console.log(pc.cyan(`    Docker Container Stats: ${dockerStats}`));
+            reportData.cold[concurrency].categories = catStats;
+            reportData.cold[concurrency].paths = pathStats;
+            reportData.cold[concurrency].docker = dockerStats;
 
             console.log(pc.yellow(`  • Priming in-memory cache...`));
             for (const q of queries) {

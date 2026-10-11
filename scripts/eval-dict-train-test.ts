@@ -1,103 +1,131 @@
 import { Pool } from 'pg';
 import { performance } from 'perf_hooks';
 
-const pool = new Pool({
-    connectionString: 'postgresql://bench:bench@localhost:5433/bench',
-    max: 10,
-});
-
-interface TypoSample {
+interface Sample {
     original: string;
     typo: string;
-    type: 'transposition' | 'deletion' | 'substitution' | 'duplication';
-}
-
-function generateTypoEn(word: string, typeIndex: number): { typo: string; type: TypoSample['type'] } {
-    const types: TypoSample['type'][] = ['transposition', 'deletion', 'substitution', 'duplication'];
-    const type = types[typeIndex % types.length];
-    const len = word.length;
-    const chars = word.split('');
-
-    if (type === 'transposition' && len >= 4) {
-        const idx = 1 + Math.floor(Math.random() * (len - 2));
-        const tmp = chars[idx];
-        chars[idx] = chars[idx + 1];
-        chars[idx + 1] = tmp;
-        return { typo: chars.join(''), type };
-    } else if (type === 'deletion' && len >= 4) {
-        const idx = 1 + Math.floor(Math.random() * (len - 2));
-        chars.splice(idx, 1);
-        return { typo: chars.join(''), type };
-    } else if (type === 'duplication' && len >= 3) {
-        const idx = 1 + Math.floor(Math.random() * (len - 1));
-        chars.splice(idx, 0, chars[idx]);
-        return { typo: chars.join(''), type };
-    } else {
-        const idx = 1 + Math.floor(Math.random() * (len - 2));
-        const keyboardNeighbors: Record<string, string> = {
-            a: 's', b: 'v', c: 'x', d: 's', e: 'w', f: 'd', g: 'f', h: 'g',
-            i: 'u', j: 'h', k: 'j', l: 'k', m: 'n', n: 'b', o: 'i', p: 'o',
-            q: 'w', r: 'e', s: 'a', t: 'r', u: 'y', v: 'c', w: 'q', x: 'z',
-            y: 't', z: 'x'
-        };
-        const origChar = chars[idx].toLowerCase();
-        chars[idx] = keyboardNeighbors[origChar] || 'e';
-        return { typo: chars.join(''), type: 'substitution' };
-    }
-}
-
-function percentile(arr: number[], p: number): number {
-    if (arr.length === 0) return 0;
-    const sorted = [...arr].sort((a, b) => a - b);
-    const idx = Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length));
-    return sorted[idx];
+    type: string;
 }
 
 interface Candidate {
     word: string;
     ndoc: number;
     sim: number;
-    lev?: number;
+}
+
+// Optimal String Alignment (OSA) distance
+export function osaDistance(a: string, b: string): number {
+    const n = a.length;
+    const m = b.length;
+    if (n === 0) return m;
+    if (m === 0) return n;
+
+    const d: number[][] = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+    for (let i = 0; i <= n; i++) d[i][0] = i;
+    for (let j = 0; j <= m; j++) d[0][j] = j;
+
+    for (let i = 1; i <= n; i++) {
+        const ai = a.charCodeAt(i - 1);
+        for (let j = 1; j <= m; j++) {
+            const bj = b.charCodeAt(j - 1);
+            const cost = ai === bj ? 0 : 1;
+            d[i][j] = Math.min(
+                d[i - 1][j] + 1,        // deletion
+                d[i][j - 1] + 1,        // insertion
+                d[i - 1][j - 1] + cost, // substitution
+            );
+            if (i > 1 && j > 1 && ai === b.charCodeAt(j - 2) && a.charCodeAt(i - 2) === bj) {
+                d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1); // transposition
+            }
+        }
+    }
+    return d[n][m];
+}
+
+// Typo generator
+function generateTypoEn(word: string, seed: number): { typo: string; type: string } {
+    const chars = word.split('');
+    const len = chars.length;
+    const typeIdx = seed % 4;
+
+    switch (typeIdx) {
+        case 0: { // Transposition of adjacent letters
+            if (len >= 3) {
+                const pos = 1 + (seed % (len - 2));
+                const temp = chars[pos];
+                chars[pos] = chars[pos + 1];
+                chars[pos + 1] = temp;
+                return { typo: chars.join(''), type: 'transposition' };
+            }
+            break;
+        }
+        case 1: { // Deletion of one letter
+            if (len >= 4) {
+                const pos = 1 + (seed % (len - 2));
+                chars.splice(pos, 1);
+                return { typo: chars.join(''), type: 'omission' };
+            }
+            break;
+        }
+        case 2: { // Substitution of one letter
+            const pos = 1 + (seed % (len - 1));
+            const alphabet = 'abcdefghijklmnopqrstuvwxyz';
+            const curr = chars[pos];
+            let next = alphabet[(seed + 7) % 26];
+            if (next === curr) next = alphabet[(seed + 13) % 26];
+            chars[pos] = next;
+            return { typo: chars.join(''), type: 'substitution' };
+        }
+        case 3: { // Insertion / doubling of one letter
+            const pos = 1 + (seed % (len - 1));
+            const alphabet = 'abcdefghijklmnopqrstuvwxyz';
+            const extra = seed % 2 === 0 ? chars[pos] : alphabet[(seed + 5) % 26];
+            chars.splice(pos, 0, extra);
+            return { typo: chars.join(''), type: 'insertion' };
+        }
+    }
+    return { typo: word, type: 'none' };
 }
 
 async function run() {
+    const pool = new Pool({
+        host: 'localhost',
+        port: 5433,
+        user: 'bench',
+        password: 'bench',
+        database: 'bench',
+    });
+
     const client = await pool.connect();
+
     try {
         console.log('='.repeat(80));
-        console.log('🔬 TRAIN/TEST DICTIONARY RANKING EVALUATION (1000 CLEAN TYPOS)');
+        console.log('🔬 TRAIN/TEST DICTIONARY RANKING WITH OSA (DAMERAU) RERANKING');
         console.log('='.repeat(80));
 
-        await client.query('SET pg_trgm.similarity_threshold = 0.3;');
+        // Load all dictionary words into memory for exclusion of accidental real words
+        const allWordsRes = await client.query('SELECT word FROM hadiths_words;');
+        const dictWords = new Set<string>(allWordsRes.rows.map(r => r.word.toLowerCase()));
 
-        // Check fuzzystrmatch extension
-        await client.query('CREATE EXTENSION IF NOT EXISTS fuzzystrmatch;');
-
-        // 1. Generate 1000 clean non-word typos
+        console.log(`Dictionary contains ${dictWords.size} words.`);
         console.log('Sampling words from hadiths_words (length >= 5, ndoc >= 5)...');
+
         const sampledWordsRes = await client.query(`
             SELECT word, ndoc
             FROM hadiths_words
             WHERE length(word) >= 5 AND ndoc >= 5
-            ORDER BY RANDOM()
+            ORDER BY md5(word || 'seed2026')
             LIMIT 2500;
         `);
 
-        // Check existing dictionary words for filtering
-        const dictWordsSetRes = await client.query('SELECT word FROM hadiths_words;');
-        const dictWords = new Set(dictWordsSetRes.rows.map(r => r.word.toLowerCase()));
-
-        const validSamples: TypoSample[] = [];
+        const validSamples: Sample[] = [];
         let candidateIdx = 0;
 
         for (const row of sampledWordsRes.rows) {
             if (validSamples.length >= 1000) break;
             const res = generateTypoEn(row.word, candidateIdx++);
-            // Skip if typo is identical to original or forms a real dictionary word!
             if (res.typo === row.word) continue;
-            if (dictWords.has(res.typo.toLowerCase())) {
-                // Accidentally formed real word (like fist, fries, etc) -> exclude
-                continue;
-            }
+            if (dictWords.has(res.typo.toLowerCase())) continue; // formed real word
             validSamples.push({
                 original: row.word,
                 typo: res.typo,
@@ -110,236 +138,219 @@ async function run() {
         const testSet = validSamples.slice(500, 1000);
         console.log(`Split: ${trainSet.length} train / ${testSet.length} test.\n`);
 
-        // Helper to fetch Top-20 candidates for a typo
-        const fetchCandidates = async (typo: string, useLev: boolean = false): Promise<Candidate[]> => {
-            const sql = useLev
-                ? `
-                    SELECT word, ndoc, similarity(word, $1) as sim, levenshtein_less_equal(word, $1, 2) as lev
-                    FROM hadiths_words
-                    WHERE word % $1
-                      AND abs(length(word) - length($1)) <= 2
-                      AND levenshtein_less_equal(word, $1, 2) <= 2
-                    ORDER BY similarity(word, $1) DESC
-                    LIMIT 20;
-                `
-                : `
-                    SELECT word, ndoc, similarity(word, $1) as sim
-                    FROM hadiths_words
-                    WHERE word % $1
-                      AND abs(length(word) - length($1)) <= 2
-                    ORDER BY similarity(word, $1) DESC
-                    LIMIT 20;
-                `;
+        let currentThreshold = -1;
+        const setThreshold = async (val: number) => {
+            if (currentThreshold !== val) {
+                await client.query(`SET pg_trgm.similarity_threshold = ${val};`);
+                currentThreshold = val;
+            }
+        };
+
+        // Fetch top-30 candidates with dynamic threshold (0.2 for length <= 6, 0.3 for length > 6)
+        const fetchTop30 = async (typo: string): Promise<Candidate[]> => {
+            const threshold = typo.length <= 6 ? 0.2 : 0.3;
+            await setThreshold(threshold);
+            const sql = `
+                SELECT word, ndoc, similarity(word, $1) as sim
+                FROM hadiths_words
+                WHERE word % $1
+                  AND abs(length(word) - length($1)) <= 2
+                ORDER BY similarity(word, $1) DESC
+                LIMIT 30;
+            `;
             const res = await client.query(sql, [typo]);
             return res.rows.map(r => ({
                 word: r.word,
                 ndoc: Number(r.ndoc),
                 sim: Number(r.sim),
-                lev: r.lev !== undefined ? Number(r.lev) : undefined,
             }));
         };
 
-        // 2. Train set optimization: sweep alpha
-        console.log('='.repeat(80));
-        console.log('PHASE 1: TUNING FREQUENCY WEIGHT ALPHA ON TRAIN SET (500 samples)');
-        console.log('='.repeat(80));
+        // Method A: Old Standard (sim DESC, ndoc DESC, threshold 0.3, no OSA)
+        const runOldStandard = async (samples: Sample[]) => {
+            await setThreshold(0.3);
+            let hits = 0;
+            let lexHits = 0;
+            const latencies: number[] = [];
 
-        // Pre-fetch candidates for train set to speed up sweep
-        const trainCandidates = await Promise.all(trainSet.map(s => fetchCandidates(s.typo, false)));
+            for (const s of samples) {
+                const t0 = performance.now();
+                const res = await client.query(`
+                    SELECT word FROM hadiths_words
+                    WHERE word % $1
+                    ORDER BY similarity(word, $1) DESC, ndoc DESC
+                    LIMIT 1;
+                `, [s.typo]);
+                latencies.push(performance.now() - t0);
+                const suggested = res.rows[0]?.word || null;
 
-        const alphas = [0.0, 0.002, 0.005, 0.01, 0.015, 0.02, 0.03, 0.05];
-        let bestAlpha = 0.0;
-        let bestTrainAcc = 0;
-
-        for (const alpha of alphas) {
-            let correct = 0;
-            for (let i = 0; i < trainSet.length; i++) {
-                const sample = trainSet[i];
-                const cands = trainCandidates[i];
-                if (cands.length === 0) continue;
-
-                // Rerank top-20 by score = sim + alpha * ln(greatest(ndoc, 1))
-                const sorted = [...cands].sort((a, b) => {
-                    const scoreA = a.sim + alpha * Math.log(Math.max(a.ndoc, 1));
-                    const scoreB = b.sim + alpha * Math.log(Math.max(b.ndoc, 1));
-                    return scoreB - scoreA;
-                });
-
-                if (sorted[0].word === sample.original) {
-                    correct++;
+                if (suggested === s.original) {
+                    hits++;
+                    lexHits++;
+                } else if (suggested) {
+                    const lex = await client.query("SELECT to_tsvector('english', $1) = to_tsvector('english', $2) as match", [suggested, s.original]);
+                    if (lex.rows[0]?.match) lexHits++;
                 }
             }
-            const acc = (correct / trainSet.length) * 100;
-            console.log(`  alpha = ${alpha.toFixed(3).padEnd(5)} -> Top-1 Raw: ${correct}/${trainSet.length} (${acc.toFixed(2)}%)`);
-            if (acc > bestTrainAcc) {
-                bestTrainAcc = acc;
-                bestAlpha = alpha;
+            latencies.sort((a, b) => a - b);
+            return {
+                name: 'Old Standard (sim DESC, ndoc DESC, th=0.3)',
+                top1Raw: hits,
+                top1Lex: lexHits,
+                p50: latencies[Math.floor(latencies.length * 0.5)],
+                p95: latencies[Math.floor(latencies.length * 0.95)],
+            };
+        };
+
+        // Method B: Turn 12 Two-Stage (top-20 sim, len<=2, alpha=0.002, th=0.3)
+        const runTwoStageAlpha = async (samples: Sample[]) => {
+            await setThreshold(0.3);
+            let hits = 0;
+            let lexHits = 0;
+            const latencies: number[] = [];
+
+            for (const s of samples) {
+                const t0 = performance.now();
+                const res = await client.query(`
+                    SELECT word FROM (
+                        SELECT word, ndoc, similarity(word, $1) as sim
+                        FROM hadiths_words
+                        WHERE word % $1 AND abs(length(word) - length($1)) <= 2
+                        ORDER BY similarity(word, $1) DESC
+                        LIMIT 20
+                    ) w
+                    ORDER BY (sim + 0.002 * ln(greatest(ndoc, 1))) DESC
+                    LIMIT 1;
+                `, [s.typo]);
+                latencies.push(performance.now() - t0);
+                const suggested = res.rows[0]?.word || null;
+
+                if (suggested === s.original) {
+                    hits++;
+                    lexHits++;
+                } else if (suggested) {
+                    const lex = await client.query("SELECT to_tsvector('english', $1) = to_tsvector('english', $2) as match", [suggested, s.original]);
+                    if (lex.rows[0]?.match) lexHits++;
+                }
             }
-        }
+            latencies.sort((a, b) => a - b);
+            return {
+                name: 'Two-Stage Alpha (top-20 sim, len<=2, alpha=0.002, th=0.3)',
+                top1Raw: hits,
+                top1Lex: lexHits,
+                p50: latencies[Math.floor(latencies.length * 0.5)],
+                p95: latencies[Math.floor(latencies.length * 0.95)],
+            };
+        };
 
-        console.log(`\nOptimal alpha selected on train: alpha = ${bestAlpha} (Train Acc: ${bestTrainAcc.toFixed(2)}%)\n`);
+        // Method C: OSA Rerank (top-30 sim, dynamic th=0.2 for <=6 chars, TS OSA rerank)
+        const runOsaRerank = async (samples: Sample[]) => {
+            let hits = 0;
+            let lexHits = 0;
+            let unresolvableCount = 0;
+            const latencies: number[] = [];
+            const errors: { typo: string; suggested: string; original: string; osaOrig: number; osaSug: number; unresolvable: boolean }[] = [];
 
-        // 3. Test set evaluation
+            for (const s of samples) {
+                const t0 = performance.now();
+                const candidates = await fetchTop30(s.typo);
+
+                // Compute OSA for all candidates and filter
+                const maxOsa = s.typo.length <= 4 ? 1 : 2;
+                const filtered = candidates
+                    .map(c => ({ ...c, osa: osaDistance(s.typo, c.word) }))
+                    .filter(c => c.osa <= maxOsa);
+
+                // Sort: osa ASC, ndoc DESC, sim DESC
+                filtered.sort((a, b) => {
+                    if (a.osa !== b.osa) return a.osa - b.osa;
+                    if (b.ndoc !== a.ndoc) return b.ndoc - a.ndoc;
+                    return b.sim - a.sim;
+                });
+
+                latencies.push(performance.now() - t0);
+                const suggested = filtered[0]?.word || null;
+
+                if (suggested === s.original) {
+                    hits++;
+                    lexHits++;
+                } else {
+                    let isLex = false;
+                    if (suggested) {
+                        const lex = await client.query("SELECT to_tsvector('english', $1) = to_tsvector('english', $2) as match", [suggested, s.original]);
+                        if (lex.rows[0]?.match) {
+                            lexHits++;
+                            isLex = true;
+                        }
+                    }
+
+                    // Check if unresolvable (original word has the SAME minimal OSA distance as suggested)
+                    const osaOrig = osaDistance(s.typo, s.original);
+                    const minOsaInCand = filtered.length > 0 ? filtered[0].osa : 999;
+                    const unresolvable = osaOrig === minOsaInCand;
+                    if (unresolvable) unresolvableCount++;
+
+                    errors.push({
+                        typo: s.typo,
+                        suggested: suggested || '(none)',
+                        original: s.original,
+                        osaOrig,
+                        osaSug: filtered[0]?.osa ?? 999,
+                        unresolvable,
+                    });
+                }
+            }
+            latencies.sort((a, b) => a - b);
+            return {
+                name: 'OSA Rerank (top-30, dynamic th 0.2/0.3, OSA<=2, ndoc DESC, sim DESC)',
+                top1Raw: hits,
+                top1Lex: lexHits,
+                unresolvableCount,
+                unresolvablePct: (unresolvableCount / samples.length) * 100,
+                p50: latencies[Math.floor(latencies.length * 0.5)],
+                p95: latencies[Math.floor(latencies.length * 0.95)],
+                errors,
+            };
+        };
+
+        console.log('='.repeat(80));
+        console.log('PHASE 1: EVALUATION ON TRAIN SET (500 samples)');
+        console.log('='.repeat(80));
+        const trainOsa = await runOsaRerank(trainSet);
+        console.log(`Train OSA Top-1 Raw: ${trainOsa.top1Raw}/500 (${(trainOsa.top1Raw / 5).toFixed(2)}%)`);
+        console.log(`Train OSA Top-1 Lex: ${trainOsa.top1Lex}/500 (${(trainOsa.top1Lex / 5).toFixed(2)}%)`);
+        console.log(`Train Unresolvable:  ${trainOsa.unresolvableCount}/500 (${trainOsa.unresolvablePct.toFixed(2)}%)\n`);
+
         console.log('='.repeat(80));
         console.log('PHASE 2: EVALUATION ON UNSEEN TEST SET (500 samples)');
         console.log('='.repeat(80));
+        const testStd = await runOldStandard(testSet);
+        const testTwoStage = await runTwoStageAlpha(testSet);
+        const testOsa = await runOsaRerank(testSet);
 
-        interface MethodEval {
-            name: string;
-            top1Raw: number;
-            top1Lexeme: number;
-            e2eHits: number;
-            e2eJaccardSum: number;
-            latencies: number[];
-            errors: { typo: string; suggested: string; original: string }[];
+        console.log('\n📊 TEST SET RESULTS (N = 500):');
+        console.log('-'.repeat(85));
+        console.log(`| Method                                      | Top-1 Raw | Top-1 Lex | p50 (ms) | p95 (ms) |`);
+        console.log('-'.repeat(85));
+        for (const m of [testStd, testTwoStage, testOsa]) {
+            const rawPct = (m.top1Raw / 5).toFixed(1) + '%';
+            const lexPct = (m.top1Lex / 5).toFixed(1) + '%';
+            console.log(`| ${m.name.padEnd(43)} | ${rawPct.padEnd(9)} | ${lexPct.padEnd(9)} | ${m.p50.toFixed(2).padEnd(8)} | ${m.p95.toFixed(2).padEnd(8)} |`);
         }
+        console.log('-'.repeat(85));
 
-        const evaluateOnTest = async (
-            name: string,
-            picker: (typo: string) => Promise<string | null>
-        ): Promise<MethodEval> => {
-            let top1Raw = 0;
-            let top1Lexeme = 0;
-            let e2eHits = 0;
-            let e2eJaccardSum = 0;
-            const latencies: number[] = [];
-            const errors: { typo: string; suggested: string; original: string }[] = [];
+        console.log(`\nUnresolvable Errors on Test Set: ${testOsa.unresolvableCount} / 500 (${testOsa.unresolvablePct.toFixed(2)}%)`);
+        console.log('(These are cases where candidate and original have identical minimal OSA distance, e.g. hohbs->hobbs/hohns)\n');
 
-            for (const sample of testSet) {
-                const t0 = performance.now();
-                const suggested = await picker(sample.typo);
-                latencies.push(performance.now() - t0);
-
-                if (!suggested) {
-                    errors.push({ typo: sample.typo, suggested: '(none)', original: sample.original });
-                    continue;
-                }
-
-                if (suggested === sample.original) {
-                    top1Raw++;
-                    top1Lexeme++;
-                } else {
-                    const lexCheck = await client.query(
-                        "SELECT to_tsvector('english', $1) = to_tsvector('english', $2) as match",
-                        [suggested, sample.original]
-                    );
-                    if (lexCheck.rows[0]?.match) {
-                        top1Lexeme++;
-                    } else {
-                        errors.push({ typo: sample.typo, suggested, original: sample.original });
-                    }
-                }
-
-                // End-to-end: intersection of Top-20 FTS results with corrected vs original
-                const [corrRes, origRes] = await Promise.all([
-                    client.query(`
-                        SELECT id FROM hadiths
-                        WHERE search_vector @@ plainto_tsquery('english', $1)
-                        ORDER BY id DESC LIMIT 20
-                    `, [suggested]),
-                    client.query(`
-                        SELECT id FROM hadiths
-                        WHERE search_vector @@ plainto_tsquery('english', $1)
-                        ORDER BY id DESC LIMIT 20
-                    `, [sample.original]),
-                ]);
-
-                const corrIds = new Set(corrRes.rows.map(r => r.id));
-                const origIds = new Set(origRes.rows.map(r => r.id));
-
-                let intersection = 0;
-                for (const id of corrIds) {
-                    if (origIds.has(id)) intersection++;
-                }
-                const union = new Set([...corrIds, ...origIds]).size;
-
-                if (intersection > 0) e2eHits++;
-                if (union > 0) e2eJaccardSum += intersection / union;
-            }
-
-            return { name, top1Raw, top1Lexeme, e2eHits, e2eJaccardSum, latencies, errors };
-        };
-
-        // Method A: Old Standard (similarity DESC, ndoc DESC, NO length filter)
-        const resOldStd = await evaluateOnTest('Old Standard (sim DESC, ndoc DESC, no len filter)', async (typo) => {
-            const r = await client.query(`
-                SELECT word FROM hadiths_words
-                WHERE word % $1
-                ORDER BY similarity(word, $1) DESC, ndoc DESC
-                LIMIT 1;
-            `, [typo]);
-            return r.rows[0]?.word || null;
-        });
-
-        // Method B: Previous Overweighted 0.05*ln(ndoc) without length filter
-        const resOldHeavyFreq = await evaluateOnTest('Old Heavy Freq (sim + 0.05*ln(ndoc), no len filter)', async (typo) => {
-            const r = await client.query(`
-                SELECT word FROM hadiths_words
-                WHERE word % $1
-                ORDER BY (similarity(word, $1) + 0.05 * ln(greatest(ndoc, 1))) DESC
-                LIMIT 1;
-            `, [typo]);
-            return r.rows[0]?.word || null;
-        });
-
-        // Method C: Tuned Two-Stage (top-20 similarity + len diff <= 2 + tuned alpha rerank)
-        const resTuned = await evaluateOnTest(`Tuned Two-Stage (Top-20 sim + |len|<=2 + alpha=${bestAlpha})`, async (typo) => {
-            const r = await client.query(`
-                WITH top20 AS (
-                    SELECT word, ndoc, similarity(word, $1) as sim
-                    FROM hadiths_words
-                    WHERE word % $1
-                      AND abs(length(word) - length($1)) <= 2
-                    ORDER BY similarity(word, $1) DESC
-                    LIMIT 20
-                )
-                SELECT word
-                FROM top20
-                ORDER BY (sim + ${bestAlpha} * ln(greatest(ndoc, 1))) DESC
-                LIMIT 1;
-            `, [typo]);
-            return r.rows[0]?.word || null;
-        });
-
-        // Method D: Tuned + Levenshtein <= 2
-        const resTunedLev = await evaluateOnTest(`Tuned + Levenshtein (lev<=2 + alpha=${bestAlpha})`, async (typo) => {
-            const r = await client.query(`
-                WITH top20 AS (
-                    SELECT word, ndoc, similarity(word, $1) as sim
-                    FROM hadiths_words
-                    WHERE word % $1
-                      AND abs(length(word) - length($1)) <= 2
-                      AND levenshtein_less_equal(word, $1, 2) <= 2
-                    ORDER BY similarity(word, $1) DESC
-                    LIMIT 20
-                )
-                SELECT word
-                FROM top20
-                ORDER BY (sim + ${bestAlpha} * ln(greatest(ndoc, 1))) DESC
-                LIMIT 1;
-            `, [typo]);
-            return r.rows[0]?.word || null;
-        });
-
-        const printResults = (r: MethodEval) => {
-            const n = testSet.length;
-            console.log(`\n📊 [${r.name}] on TEST SET (N=${n}):`);
-            console.log(`   Top-1 Raw (exact string):   ${r.top1Raw}/${n} (${((r.top1Raw / n) * 100).toFixed(2)}%)`);
-            console.log(`   Top-1 Lexeme (same stem):   ${r.top1Lexeme}/${n} (${((r.top1Lexeme / n) * 100).toFixed(2)}%)`);
-            console.log(`   End-to-End Overlap > 0:     ${r.e2eHits}/${n} (${((r.e2eHits / n) * 100).toFixed(2)}%)`);
-            console.log(`   Mean Jaccard Overlap:       ${((r.e2eJaccardSum / n) * 100).toFixed(2)}%`);
-            console.log(`   Latency: p50 = ${percentile(r.latencies, 50).toFixed(2)}ms | p95 = ${percentile(r.latencies, 95).toFixed(2)}ms`);
-        };
-
-        printResults(resOldStd);
-        printResults(resOldHeavyFreq);
-        printResults(resTuned);
-        printResults(resTunedLev);
-
-        console.log('\n' + '='.repeat(80));
-        console.log('30 ERROR EXAMPLES FROM TEST SET (Tuned Two-Stage):');
-        console.log('='.repeat(80));
-        console.table(resTuned.errors.slice(0, 30));
+        console.log('30 SAMPLE ERRORS ON TEST SET (OSA Rerank):');
+        console.table(testOsa.errors.slice(0, 30).map(e => ({
+            typo: e.typo,
+            suggested: e.suggested,
+            original: e.original,
+            'OSA Sug': e.osaSug === 999 ? 'N/A' : e.osaSug,
+            'OSA Orig': e.osaOrig,
+            unresolvable: e.unresolvable ? 'YES' : 'NO',
+        })));
 
     } finally {
         client.release();

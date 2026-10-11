@@ -1,6 +1,6 @@
 =========================================================
 pg-smart-search QUERY PLAN REPORT
-Generated: 2026-07-27T12:54:45.731Z
+Generated: 2026-10-11T09:48:57.223Z
 =========================================================
 
 #########################################################
@@ -8,7 +8,7 @@ Generated: 2026-07-27T12:54:45.731Z
 #########################################################
 
 --- SQL QUERY ---
--- $1 = "great ai impacts"
+-- $1 = "knowledge actions"
 -- $2 = 21
 -- $3 = 0
 
@@ -19,32 +19,100 @@ Generated: 2026-07-27T12:54:45.731Z
                 LIMIT $2 OFFSET $3
 
 --- PHYSICAL QUERY PLAN ---
-Limit  (cost=665.02..665.07 rows=21 width=368) (actual time=38.122..38.127 rows=4 loops=1)
-  Buffers: shared hit=118 read=959
-  ->  Sort  (cost=665.02..665.27 rows=100 width=368) (actual time=38.120..38.122 rows=4 loops=1)
+Limit  (cost=627.33..627.38 rows=21 width=129) (actual time=253.005..253.009 rows=0 loops=1)
+  Buffers: shared hit=278 read=112
+  ->  Sort  (cost=627.33..627.58 rows=99 width=129) (actual time=253.001..253.004 rows=0 loops=1)
         Sort Key: id
-        Sort Method: quicksort  Memory: 27kB
-        Buffers: shared hit=118 read=959
-        ->  Bitmap Heap Scan on hadiths  (cost=274.43..662.33 rows=100 width=368) (actual time=5.014..38.012 rows=4 loops=1)
-              Recheck Cond: (text ~~* '%great ai impacts%'::text)
-              Rows Removed by Index Recheck: 996
-              Heap Blocks: exact=1000
-              Buffers: shared hit=115 read=959
-              ->  Bitmap Index Scan on idx_hadiths_trgm_gin  (cost=0.00..274.40 rows=100 width=0) (actual time=3.997..3.997 rows=1000 loops=1)
-                    Index Cond: (text ~~* '%great ai impacts%'::text)
-                    Buffers: shared hit=74
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=278 read=112
+        ->  Bitmap Heap Scan on hadiths  (cost=248.36..624.66 rows=99 width=129) (actual time=252.217..252.218 rows=0 loops=1)
+              Recheck Cond: (text ~~* '%knowledge actions%'::text)
+              Buffers: shared hit=275 read=112
+              ->  Bitmap Index Scan on idx_hadiths_trgm_gin  (cost=0.00..248.33 rows=99 width=0) (actual time=252.208..252.209 rows=0 loops=1)
+                    Index Cond: (text ~~* '%knowledge actions%'::text)
+                    Buffers: shared hit=275 read=112
 Planning:
-  Buffers: shared hit=57
-Planning Time: 3.555 ms
-Execution Time: 38.569 ms
+  Buffers: shared hit=61
+Planning Time: 22.968 ms
+Execution Time: 254.813 ms
 
 
 #########################################################
-### TIER: STANDARD
+### TIER: STANDARD_RECENCY
 #########################################################
 
 --- SQL QUERY ---
--- $1 = "great ai impacts"
+-- $1 = "knowledge actions"
+-- $2 = 21
+-- $3 = 0
+
+            SELECT *,
+                   1.0 as relevance
+                   
+            FROM "hadiths"
+            WHERE ("search_vector") @@ websearch_to_tsquery('english', $1) 
+            ORDER BY ("id" + 0) DESC
+            LIMIT $2 OFFSET $3
+
+--- PHYSICAL QUERY PLAN ---
+Limit  (cost=38.03..38.04 rows=2 width=165) (actual time=6.729..6.731 rows=0 loops=1)
+  Buffers: shared hit=7 read=4
+  ->  Sort  (cost=38.03..38.04 rows=2 width=165) (actual time=6.726..6.728 rows=0 loops=1)
+        Sort Key: ((id + 0)) DESC
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=7 read=4
+        ->  Bitmap Heap Scan on hadiths  (cost=30.05..38.02 rows=2 width=165) (actual time=6.594..6.595 rows=0 loops=1)
+              Recheck Cond: (search_vector @@ '''knowledg'' & ''action'''::tsquery)
+              Buffers: shared hit=7 read=4
+              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..30.05 rows=2 width=0) (actual time=6.587..6.588 rows=0 loops=1)
+                    Index Cond: (search_vector @@ '''knowledg'' & ''action'''::tsquery)
+                    Buffers: shared hit=7 read=4
+Planning:
+  Buffers: shared hit=36
+Planning Time: 21.556 ms
+Execution Time: 6.989 ms
+
+
+#########################################################
+### TIER: STANDARD_RECENCY
+#########################################################
+
+--- SQL QUERY ---
+-- $1 = "knowledge actions"
+-- $2 = 21
+-- $3 = 0
+
+            SELECT * 
+            FROM "hadiths"
+            WHERE ("text" ILIKE '%' || $1 || '%')
+            ORDER BY "id" ASC
+            LIMIT $2 OFFSET $3
+
+--- PHYSICAL QUERY PLAN ---
+Limit  (cost=627.33..627.38 rows=21 width=129) (actual time=42.334..42.336 rows=0 loops=1)
+  Buffers: shared hit=390
+  ->  Sort  (cost=627.33..627.58 rows=99 width=129) (actual time=42.331..42.333 rows=0 loops=1)
+        Sort Key: id
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=390
+        ->  Bitmap Heap Scan on hadiths  (cost=248.36..624.66 rows=99 width=129) (actual time=42.248..42.249 rows=0 loops=1)
+              Recheck Cond: (text ~~* '%knowledge actions%'::text)
+              Buffers: shared hit=387
+              ->  Bitmap Index Scan on idx_hadiths_trgm_gin  (cost=0.00..248.33 rows=99 width=0) (actual time=42.243..42.244 rows=0 loops=1)
+                    Index Cond: (text ~~* '%knowledge actions%'::text)
+                    Buffers: shared hit=387
+Planning:
+  Buffers: shared hit=146
+Planning Time: 6.688 ms
+Execution Time: 43.053 ms
+
+
+#########################################################
+### TIER: STANDARD_RELEVANCE
+#########################################################
+
+--- SQL QUERY ---
+-- $1 = "knowledge actions"
 -- $2 = 21
 -- $3 = 0
 
@@ -57,31 +125,30 @@ Execution Time: 38.569 ms
             LIMIT $2 OFFSET $3
 
 --- PHYSICAL QUERY PLAN ---
-Limit  (cost=59.79..59.79 rows=1 width=372) (actual time=3.826..3.832 rows=21 loops=1)
-  Buffers: shared hit=1016
-  ->  Sort  (cost=59.79..59.79 rows=1 width=372) (actual time=3.824..3.827 rows=21 loops=1)
-        Sort Key: (ts_rank(search_vector, '''great'' & ''ai'' & ''impact'''::tsquery, 32)) DESC
-        Sort Method: top-N heapsort  Memory: 51kB
-        Buffers: shared hit=1016
-        ->  Bitmap Heap Scan on hadiths  (cost=55.76..59.78 rows=1 width=372) (actual time=1.094..3.117 rows=1000 loops=1)
-              Recheck Cond: (search_vector @@ '''great'' & ''ai'' & ''impact'''::tsquery)
-              Heap Blocks: exact=1000
-              Buffers: shared hit=1013
-              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..55.76 rows=1 width=0) (actual time=0.886..0.886 rows=1000 loops=1)
-                    Index Cond: (search_vector @@ '''great'' & ''ai'' & ''impact'''::tsquery)
-                    Buffers: shared hit=13
+Limit  (cost=38.03..38.04 rows=2 width=133) (actual time=0.736..0.740 rows=0 loops=1)
+  Buffers: shared hit=11
+  ->  Sort  (cost=38.03..38.04 rows=2 width=133) (actual time=0.732..0.735 rows=0 loops=1)
+        Sort Key: (ts_rank(search_vector, '''knowledg'' & ''action'''::tsquery, 32)) DESC
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=11
+        ->  Bitmap Heap Scan on hadiths  (cost=30.05..38.02 rows=2 width=133) (actual time=0.692..0.694 rows=0 loops=1)
+              Recheck Cond: (search_vector @@ '''knowledg'' & ''action'''::tsquery)
+              Buffers: shared hit=11
+              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..30.05 rows=2 width=0) (actual time=0.686..0.688 rows=0 loops=1)
+                    Index Cond: (search_vector @@ '''knowledg'' & ''action'''::tsquery)
+                    Buffers: shared hit=11
 Planning:
-  Buffers: shared hit=38 read=2
-Planning Time: 4.213 ms
-Execution Time: 3.992 ms
+  Buffers: shared hit=29
+Planning Time: 2.947 ms
+Execution Time: 0.883 ms
 
 
 #########################################################
-### TIER: STANDARD
+### TIER: STANDARD_RELEVANCE
 #########################################################
 
 --- SQL QUERY ---
--- $1 = "great ai impacts"
+-- $1 = "knowledge actions"
 -- $2 = 21
 -- $3 = 0
 
@@ -92,113 +159,187 @@ Execution Time: 3.992 ms
             LIMIT $2 OFFSET $3
 
 --- PHYSICAL QUERY PLAN ---
-Limit  (cost=665.02..665.07 rows=21 width=368) (actual time=8.938..8.942 rows=4 loops=1)
-  Buffers: shared hit=1074
-  ->  Sort  (cost=665.02..665.27 rows=100 width=368) (actual time=8.935..8.937 rows=4 loops=1)
+Limit  (cost=627.33..627.38 rows=21 width=129) (actual time=38.639..38.641 rows=0 loops=1)
+  Buffers: shared hit=387
+  ->  Sort  (cost=627.33..627.58 rows=99 width=129) (actual time=38.636..38.638 rows=0 loops=1)
         Sort Key: id
-        Sort Method: quicksort  Memory: 27kB
-        Buffers: shared hit=1074
-        ->  Bitmap Heap Scan on hadiths  (cost=274.43..662.33 rows=100 width=368) (actual time=3.209..8.869 rows=4 loops=1)
-              Recheck Cond: (text ~~* '%great ai impacts%'::text)
-              Rows Removed by Index Recheck: 996
-              Heap Blocks: exact=1000
-              Buffers: shared hit=1074
-              ->  Bitmap Index Scan on idx_hadiths_trgm_gin  (cost=0.00..274.40 rows=100 width=0) (actual time=2.883..2.883 rows=1000 loops=1)
-                    Index Cond: (text ~~* '%great ai impacts%'::text)
-                    Buffers: shared hit=74
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=387
+        ->  Bitmap Heap Scan on hadiths  (cost=248.36..624.66 rows=99 width=129) (actual time=38.612..38.613 rows=0 loops=1)
+              Recheck Cond: (text ~~* '%knowledge actions%'::text)
+              Buffers: shared hit=387
+              ->  Bitmap Index Scan on idx_hadiths_trgm_gin  (cost=0.00..248.33 rows=99 width=0) (actual time=38.607..38.608 rows=0 loops=1)
+                    Index Cond: (text ~~* '%knowledge actions%'::text)
+                    Buffers: shared hit=387
 Planning:
   Buffers: shared hit=1
-Planning Time: 0.980 ms
-Execution Time: 9.269 ms
+Planning Time: 0.483 ms
+Execution Time: 39.187 ms
 
 
 #########################################################
-### TIER: STANDARD
+### TIER: DICTIONARY_FUZZY
 #########################################################
 
 --- SQL QUERY ---
--- $1 = "great ai impacts"
+-- $1 = ["knwoledge","actinos"]
+SELECT count(*)::int as token_count, min(ndoc)::int as min_ndoc FROM "hadiths_words" WHERE word = ANY($1)
+
+--- PHYSICAL QUERY PLAN ---
+Aggregate  (cost=12.88..12.89 rows=1 width=8) (actual time=1.477..1.479 rows=1 loops=1)
+  Buffers: shared hit=8 read=1
+  ->  Index Scan using idx_hadiths_words_word on hadiths_words  (cost=0.42..12.87 rows=2 width=4) (actual time=1.464..1.465 rows=0 loops=1)
+        Index Cond: (word = ANY ('{knwoledge,actinos}'::text[]))
+        Buffers: shared hit=8 read=1
+Planning:
+  Buffers: shared hit=111
+Planning Time: 6.210 ms
+Execution Time: 1.611 ms
+
+
+#########################################################
+### TIER: DICTIONARY_FUZZY
+#########################################################
+
+--- SQL QUERY ---
+-- $1 = "knwoledge actinos"
 -- $2 = 21
 -- $3 = 0
--- $4 = 0.4
 
             SELECT *,
-                   GREATEST(word_similarity($1, "text")) as relevance
+                   ts_rank("search_vector", websearch_to_tsquery('english', $1), 32) as relevance
                    
             FROM "hadiths"
-            WHERE (("text" ILIKE '%' || $1 || '%' OR $1 <% "text")) 
-              AND GREATEST(word_similarity($1, "text")) >= $4
+            WHERE ("search_vector") @@ websearch_to_tsquery('english', $1) 
             ORDER BY relevance DESC
             LIMIT $2 OFFSET $3
 
 --- PHYSICAL QUERY PLAN ---
-Limit  (cost=1377.58..1377.64 rows=21 width=372) (actual time=229.590..229.599 rows=21 loops=1)
-  Buffers: shared hit=1165
-  ->  Sort  (cost=1377.58..1377.75 rows=67 width=372) (actual time=229.587..229.592 rows=21 loops=1)
-        Sort Key: (GREATEST(word_similarity('great ai impacts'::text, text))) DESC
-        Sort Method: top-N heapsort  Memory: 49kB
-        Buffers: shared hit=1165
-        ->  Bitmap Heap Scan on hadiths  (cost=608.72..1375.78 rows=67 width=372) (actual time=7.622..227.679 rows=1000 loops=1)
-              Recheck Cond: ((text ~~* '%great ai impacts%'::text) OR ('great ai impacts'::text <% text))
-              Filter: (((text ~~* '%great ai impacts%'::text) OR ('great ai impacts'::text <% text)) AND (GREATEST(word_similarity('great ai impacts'::text, text)) >= '0.4'::real))
-              Heap Blocks: exact=1000
-              Buffers: shared hit=1165
-              ->  BitmapOr  (cost=608.72..608.72 rows=200 width=0) (actual time=7.246..7.248 rows=0 loops=1)
-                    Buffers: shared hit=165
-                    ->  Bitmap Index Scan on idx_hadiths_trgm_gin  (cost=0.00..274.40 rows=100 width=0) (actual time=3.491..3.492 rows=1000 loops=1)
-                          Index Cond: (text ~~* '%great ai impacts%'::text)
-                          Buffers: shared hit=74
-                    ->  Bitmap Index Scan on idx_hadiths_trgm_gin  (cost=0.00..334.28 rows=100 width=0) (actual time=3.752..3.753 rows=1000 loops=1)
-                          Index Cond: (text %> 'great ai impacts'::text)
-                          Buffers: shared hit=91
+Limit  (cost=34.07..34.07 rows=1 width=133) (actual time=1.650..1.652 rows=0 loops=1)
+  Buffers: shared hit=6 read=1
+  ->  Sort  (cost=34.07..34.07 rows=1 width=133) (actual time=1.648..1.649 rows=0 loops=1)
+        Sort Key: (ts_rank(search_vector, '''knwoledg'' & ''actino'''::tsquery, 32)) DESC
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=6 read=1
+        ->  Bitmap Heap Scan on hadiths  (cost=30.04..34.06 rows=1 width=133) (actual time=1.631..1.631 rows=0 loops=1)
+              Recheck Cond: (search_vector @@ '''knwoledg'' & ''actino'''::tsquery)
+              Buffers: shared hit=6 read=1
+              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..30.04 rows=1 width=0) (actual time=1.623..1.624 rows=0 loops=1)
+                    Index Cond: (search_vector @@ '''knwoledg'' & ''actino'''::tsquery)
+                    Buffers: shared hit=6 read=1
 Planning:
-  Buffers: shared hit=10
-Planning Time: 5.926 ms
-Execution Time: 230.172 ms
+  Buffers: shared hit=1
+Planning Time: 0.552 ms
+Execution Time: 1.782 ms
 
 
 #########################################################
-### TIER: ADVANCED
+### TIER: DICTIONARY_FUZZY
 #########################################################
 
 --- SQL QUERY ---
--- $1 = "great ai impacts"
+-- $1 = "knwoledge actinos"
 -- $2 = 21
 -- $3 = 0
--- $4 = 0.4
 
-                SELECT *,
-                       (word_similarity($1, "text")) / 1 as relevance
-                       
-                FROM "hadiths"
-                WHERE (("text" ILIKE '%' || $1 || '%' OR $1 <% "text")) 
-                  AND (word_similarity($1, "text")) / 1 >= $4
-                ORDER BY relevance DESC
-                LIMIT $2 OFFSET $3
+            SELECT * 
+            FROM "hadiths"
+            WHERE ("text" ILIKE '%' || $1 || '%')
+            ORDER BY "id" ASC
+            LIMIT $2 OFFSET $3
 
 --- PHYSICAL QUERY PLAN ---
-Limit  (cost=1377.58..1377.64 rows=21 width=376) (actual time=216.039..216.047 rows=21 loops=1)
-  Buffers: shared hit=1168
-  ->  Sort  (cost=1377.58..1377.75 rows=67 width=376) (actual time=216.036..216.041 rows=21 loops=1)
-        Sort Key: ((word_similarity('great ai impacts'::text, text) / '1'::double precision)) DESC
-        Sort Method: top-N heapsort  Memory: 49kB
-        Buffers: shared hit=1168
-        ->  Bitmap Heap Scan on hadiths  (cost=608.72..1375.78 rows=67 width=376) (actual time=10.900..213.908 rows=1000 loops=1)
-              Recheck Cond: ((text ~~* '%great ai impacts%'::text) OR ('great ai impacts'::text <% text))
-              Filter: (((text ~~* '%great ai impacts%'::text) OR ('great ai impacts'::text <% text)) AND ((word_similarity('great ai impacts'::text, text) / '1'::double precision) >= '0.4'::double precision))
-              Heap Blocks: exact=1000
-              Buffers: shared hit=1165
-              ->  BitmapOr  (cost=608.72..608.72 rows=200 width=0) (actual time=10.388..10.391 rows=0 loops=1)
-                    Buffers: shared hit=165
-                    ->  Bitmap Index Scan on idx_hadiths_trgm_gin  (cost=0.00..274.40 rows=100 width=0) (actual time=3.039..3.039 rows=1000 loops=1)
-                          Index Cond: (text ~~* '%great ai impacts%'::text)
-                          Buffers: shared hit=74
-                    ->  Bitmap Index Scan on idx_hadiths_trgm_gin  (cost=0.00..334.28 rows=100 width=0) (actual time=7.347..7.348 rows=1000 loops=1)
-                          Index Cond: (text %> 'great ai impacts'::text)
-                          Buffers: shared hit=91
+Limit  (cost=627.33..627.38 rows=21 width=129) (actual time=5.875..5.877 rows=0 loops=1)
+  Buffers: shared hit=63 read=4
+  ->  Sort  (cost=627.33..627.58 rows=99 width=129) (actual time=5.871..5.873 rows=0 loops=1)
+        Sort Key: id
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=63 read=4
+        ->  Bitmap Heap Scan on hadiths  (cost=248.36..624.66 rows=99 width=129) (actual time=5.844..5.846 rows=0 loops=1)
+              Recheck Cond: (text ~~* '%knwoledge actinos%'::text)
+              Buffers: shared hit=63 read=4
+              ->  Bitmap Index Scan on idx_hadiths_trgm_gin  (cost=0.00..248.33 rows=99 width=0) (actual time=5.839..5.841 rows=0 loops=1)
+                    Index Cond: (text ~~* '%knwoledge actinos%'::text)
+                    Buffers: shared hit=63 read=4
 Planning:
-  Buffers: shared hit=12
-Planning Time: 5.642 ms
-Execution Time: 216.582 ms
+  Buffers: shared hit=1
+Planning Time: 0.477 ms
+Execution Time: 6.616 ms
+
+
+#########################################################
+### TIER: DICTIONARY_FUZZY
+#########################################################
+
+--- SQL QUERY ---
+-- $1 = ["knwoledge","actinos"]
+-- $2 = 2
+
+            SELECT 
+                t.ord, 
+                t.tok, 
+                exact.word AS exact_word, 
+                c.candidates
+            FROM unnest($1::text[]) WITH ORDINALITY AS t(tok, ord)
+            LEFT JOIN LATERAL (
+                SELECT w.word FROM "hadiths_words" w
+                WHERE w.word = t.tok
+                LIMIT 1
+            ) exact ON true
+            LEFT JOIN LATERAL (
+                SELECT json_agg(json_build_object('word', w.word, 'ndoc', w.ndoc, 'sim', w.sim)) AS candidates
+                FROM (
+                    SELECT w2.word, w2.ndoc, similarity(w2.word, t.tok) AS sim
+                    FROM "hadiths_words" w2
+                    WHERE exact.word IS NULL
+                      AND length(t.tok) >= 3
+                      AND w2.word % t.tok
+                      AND w2.ndoc >= $2
+                      AND abs(length(w2.word) - length(t.tok)) <= 2
+                      
+                    ORDER BY similarity(w2.word, t.tok) DESC
+                    LIMIT 30
+                ) w
+            ) c ON exact.word IS NULL
+            ORDER BY t.ord;
+
+--- PHYSICAL QUERY PLAN ---
+Nested Loop Left Join  (cost=508.97..1026.06 rows=2 width=80) (actual time=7.400..16.675 rows=2 loops=1)
+  Join Filter: (w.word IS NULL)
+  Buffers: shared hit=110
+  ->  Nested Loop Left Join  (cost=0.42..8.91 rows=2 width=48) (actual time=0.319..0.381 rows=2 loops=1)
+        Buffers: shared hit=6
+        ->  Function Scan on unnest t  (cost=0.00..0.02 rows=2 width=40) (actual time=0.169..0.173 rows=2 loops=1)
+        ->  Limit  (cost=0.42..4.44 rows=1 width=8) (actual time=0.098..0.098 rows=0 loops=2)
+              Buffers: shared hit=6
+              ->  Index Only Scan using idx_hadiths_words_word on hadiths_words w  (cost=0.42..4.44 rows=1 width=8) (actual time=0.062..0.062 rows=0 loops=2)
+                    Index Cond: (word = t.tok)
+                    Heap Fetches: 0
+                    Buffers: shared hit=6
+  ->  Aggregate  (cost=508.55..508.56 rows=1 width=32) (actual time=8.141..8.141 rows=1 loops=2)
+        Buffers: shared hit=104
+        ->  Limit  (cost=508.32..508.40 rows=30 width=16) (actual time=7.938..7.942 rows=6 loops=2)
+              Buffers: shared hit=104
+              ->  Sort  (cost=508.32..508.75 rows=172 width=16) (actual time=7.894..7.896 rows=6 loops=2)
+                    Sort Key: (similarity(w2.word, t.tok)) DESC
+                    Sort Method: quicksort  Memory: 25kB
+                    Buffers: shared hit=104
+                    ->  Result  (cost=17.02..503.24 rows=172 width=16) (actual time=6.128..7.508 rows=6 loops=2)
+                          One-Time Filter: ((w.word IS NULL) AND (length(t.tok) >= 3))
+                          Buffers: shared hit=101
+                          ->  Bitmap Heap Scan on hadiths_words w2  (cost=17.02..502.81 rows=172 width=12) (actual time=6.075..7.440 rows=6 loops=2)
+                                Recheck Cond: (word % t.tok)
+                                Rows Removed by Index Recheck: 60
+                                Filter: ((ndoc >= 2) AND (abs((length(word) - length(t.tok))) <= 2))
+                                Rows Removed by Filter: 8
+                                Heap Blocks: exact=62
+                                Buffers: shared hit=101
+                                ->  Bitmap Index Scan on idx_hadiths_words_trgm  (cost=0.00..16.97 rows=829 width=0) (actual time=2.894..2.894 rows=73 loops=2)
+                                      Index Cond: (word % t.tok)
+                                      Buffers: shared hit=39
+Planning:
+  Buffers: shared hit=173
+Planning Time: 9.918 ms
+Execution Time: 17.490 ms
 
 

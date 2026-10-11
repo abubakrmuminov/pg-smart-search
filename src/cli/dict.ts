@@ -61,8 +61,12 @@ export async function createDictionary(options: DictCreateOptions): Promise<void
         // Step 0: Ensure pg_trgm extension exists
         await client.query('CREATE EXTENSION IF NOT EXISTS pg_trgm;');
 
-        // Clean any leftover staging table or index
-        await client.query(`DROP TABLE IF EXISTS ${quotedTempTable} CASCADE;`);
+        // Clean any leftover staging table or indexes from a previous crashed run
+        await client.query(`DROP TABLE IF EXISTS ${quotedTempTable};`);
+        const tempBtreeName = `idx_${tempName}_word`;
+        const finalBtreeName = `idx_${finalName}_word`;
+        await client.query(`DROP INDEX IF EXISTS ${tempIndexName};`);
+        await client.query(`DROP INDEX IF EXISTS ${tempBtreeName};`);
 
         // Step 1: Create staging table via ts_stat with unstemmed 'simple' config
         // Note: 'simple' is mandatory so the dictionary contains natural words rather than stems
@@ -77,12 +81,13 @@ export async function createDictionary(options: DictCreateOptions): Promise<void
         await client.query(statQuery);
         console.log(pc.green(`   ✓ Staging table created in ${((performance.now() - s1) / 1000).toFixed(2)}s`));
 
-        // Step 2: Clean tokens
-        console.log(pc.yellow(`2/5 Filtering tokens (alpha only, length >= ${minLength}, ndoc >= ${minNdoc})...`));
+        // Step 2: Clean tokens: preserve all valid words with ndoc >= 1 (#Turn13)
+        // minNdoc is applied only at query time to fuzzy candidates, so exact-lookup can verify rare words
+        console.log(pc.yellow(`2/5 Filtering tokens (alpha only, length >= ${minLength}, ndoc >= 1)...`));
         const s2 = performance.now();
         await client.query(`
             DELETE FROM ${quotedTempTable}
-            WHERE NOT (word ~ '^[[:alpha:]]+$' AND length(word) >= ${Number(minLength)} AND ndoc >= ${Number(minNdoc)});
+            WHERE NOT (word ~ '^[[:alpha:]]+$' AND length(word) >= ${Number(minLength)} AND ndoc >= 1);
         `);
         console.log(pc.green(`   ✓ Cleaned in ${((performance.now() - s2) / 1000).toFixed(2)}s`));
 
@@ -92,8 +97,6 @@ export async function createDictionary(options: DictCreateOptions): Promise<void
         await client.query(`
             CREATE INDEX ${tempIndexName} ON ${quotedTempTable} USING gin (word gin_trgm_ops);
         `);
-        const tempBtreeName = `idx_${tempName}_word`;
-        const finalBtreeName = `idx_${finalName}_word`;
         await client.query(`
             CREATE UNIQUE INDEX ${tempBtreeName} ON ${quotedTempTable} (word);
         `);
@@ -103,20 +106,33 @@ export async function createDictionary(options: DictCreateOptions): Promise<void
         console.log(pc.yellow(`4/5 Running ANALYZE on staging table ${tempName} before swap...`));
         await client.query(`ANALYZE ${quotedTempTable};`);
 
-        // Step 5: Atomic zero-downtime swap with lock_timeout (#Turn12)
+        // Step 5: Atomic zero-downtime swap with lock_timeout and 3 retries (#Turn12, #Turn13)
         console.log(pc.yellow(`5/5 Performing atomic zero-downtime table and index swap...`));
         const s5 = performance.now();
-        await client.query(`
-            BEGIN;
-            SET LOCAL lock_timeout = '2s';
-            DROP TABLE IF EXISTS ${quotedFinalTable} CASCADE;
-            DROP INDEX IF EXISTS ${finalIndexName};
-            DROP INDEX IF EXISTS ${finalBtreeName};
-            ALTER TABLE ${quotedTempTable} RENAME TO ${finalName};
-            ALTER INDEX ${tempIndexName} RENAME TO ${finalIndexName};
-            ALTER INDEX ${tempBtreeName} RENAME TO ${finalBtreeName};
-            COMMIT;
-        `);
+        const MAX_RETRIES = 3;
+        for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+            try {
+                await client.query(`
+                    BEGIN;
+                    SET LOCAL lock_timeout = '2s';
+                    DROP TABLE IF EXISTS ${quotedFinalTable};
+                    DROP INDEX IF EXISTS ${finalIndexName};
+                    DROP INDEX IF EXISTS ${finalBtreeName};
+                    ALTER TABLE ${quotedTempTable} RENAME TO ${finalName};
+                    ALTER INDEX ${tempIndexName} RENAME TO ${finalIndexName};
+                    ALTER INDEX ${tempBtreeName} RENAME TO ${finalBtreeName};
+                    COMMIT;
+                `);
+                break;
+            } catch (err: any) {
+                await client.query('ROLLBACK;').catch(() => {});
+                if (attempt === MAX_RETRIES) {
+                    throw new Error(`Atomic swap failed after ${MAX_RETRIES} attempts: ${err.message}`);
+                }
+                console.log(pc.yellow(`   ⚠ Lock timeout on swap (attempt ${attempt}/${MAX_RETRIES}). Retrying in 1s...`));
+                await new Promise((r) => setTimeout(r, 1000));
+            }
+        }
         console.log(pc.green(`   ✓ Atomic swap completed in ${((performance.now() - s5)).toFixed(2)}ms`));
 
         // Stats

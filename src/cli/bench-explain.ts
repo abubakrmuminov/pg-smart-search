@@ -86,7 +86,14 @@ async function runExplain() {
     console.log(pc.bold(pc.cyan('\n🔍 pg-smart-search Query Plan Explainer')));
     console.log(pc.dim('   Generating EXPLAIN (ANALYZE, BUFFERS) for search strategies...\n'));
 
-    const baseAdapter = new PgAdapter();
+    const DB_CONFIG = {
+        host: process.env.PG_HOST || 'localhost',
+        port: Number(process.env.PG_PORT) || 5433,
+        user: process.env.PG_USER || 'bench',
+        password: process.env.PG_PASSWORD || 'bench',
+        database: process.env.PG_DATABASE || 'bench',
+    };
+    const baseAdapter = new PgAdapter(DB_CONFIG);
     const explainAdapter = new ExplainAdapter(baseAdapter);
 
     try {
@@ -95,7 +102,7 @@ async function runExplain() {
         const count = Number(countRes[0]?.count || 0);
         console.log(pc.green(`✅ Connected to database with ${count.toLocaleString()} rows in "hadiths".`));
 
-        const searchQuery = 'Great AI Impacts';
+        const searchQuery = 'knowledge actions';
 
         // 1. LITE strategy
         console.log(pc.yellow('  • Explaining LITE Tier query...'));
@@ -107,18 +114,45 @@ async function runExplain() {
         });
         await liteEngine.search({ query: searchQuery, limit: 20 });
 
-        // 2. STANDARD strategy (Hybrid FTS + Trigram standard search)
-        console.log(pc.yellow('  • Explaining STANDARD Tier query...'));
-        explainAdapter.setTier('STANDARD');
-        const standardEngine = new TrigramSearchEngine(explainAdapter, {
+        // 2. STANDARD strategy with Recency (ORDER BY (id + 0) DESC)
+        console.log(pc.yellow('  • Explaining STANDARD Tier (FTS Recency: (id + 0) DESC)...'));
+        explainAdapter.setTier('STANDARD_RECENCY');
+        const standardEngineRecency = new TrigramSearchEngine(explainAdapter, {
             tableName: 'hadiths',
             searchColumns: ['text'],
             ftsColumn: 'search_vector',
             tier: SearchTier.STANDARD
         });
-        await standardEngine.search({ query: searchQuery, limit: 20 });
+        await standardEngineRecency.search({ query: searchQuery, limit: 20, orderBy: 'recency' });
 
-        // 3. ADVANCED strategy
+        // 3. STANDARD strategy with Relevance (ORDER BY relevance DESC)
+        console.log(pc.yellow('  • Explaining STANDARD Tier (FTS Relevance: ts_rank DESC)...'));
+        explainAdapter.setTier('STANDARD_RELEVANCE');
+        const standardEngineRelevance = new TrigramSearchEngine(explainAdapter, {
+            tableName: 'hadiths',
+            searchColumns: ['text'],
+            ftsColumn: 'search_vector',
+            tier: SearchTier.STANDARD
+        });
+        await standardEngineRelevance.search({ query: searchQuery, limit: 20, orderBy: 'relevance' });
+
+        // 4. DICTIONARY FUZZY strategy (Typo query)
+        console.log(pc.yellow('  • Explaining DICTIONARY FUZZY query...'));
+        explainAdapter.setTier('DICTIONARY_FUZZY');
+        const dictEngine = new TrigramSearchEngine(explainAdapter, {
+            tableName: 'hadiths',
+            searchColumns: ['text'],
+            ftsColumn: 'search_vector',
+            tier: SearchTier.STANDARD,
+            dictionary: {
+                table: 'hadiths_words',
+                threshold: 0.3,
+                minNdoc: 2,
+            },
+        });
+        await dictEngine.search({ query: 'knwoledge actinos', limit: 20 });
+
+        // 5. ADVANCED strategy
         console.log(pc.yellow('  • Explaining ADVANCED Tier query...'));
         explainAdapter.setTier('ADVANCED');
         const advancedEngine = new TrigramSearchEngine(explainAdapter, {
