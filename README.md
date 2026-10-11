@@ -22,56 +22,52 @@ A high-performance Search SDK for PostgreSQL that provides speed and relevance c
 ## 🚀 Performance Benchmarks
 
 Measured with `npm run bench:real` against a local PostgreSQL 16 instance —
-**1,000,000 rows**, GIN (FTS) + GIN (Trigram) indexes, `npm run db:seed`.
+**1,000,000 rows** (`hadiths`), GIN (FTS) + GIN (Trigram) indexes.
 
-### Cold Search (no cache, real DB I/O)
+### Cold Search (no cache, categorized queries across 1M rows)
 
-| Concurrency | Avg | p50 | p95 | p99 | Throughput |
-| :---------- | :-- | :-- | :-- | :-- | :--------- |
-| 1 worker    | 5.9 ms | 5.0 ms | 9.3 ms | 11.8 ms | 170 req/s |
-| 8 workers   | 6.6 ms | 6.0 ms | 9.5 ms | 22.5 ms | 1 208 req/s |
-| 32 workers  | 565 ms | 553 ms | 1 100 ms | 1 323 ms | 55 req/s |
-| 64 workers  | 815 ms | 821 ms | 2 423 ms | 2 677 ms | 71 req/s |
+| Concurrency | Avg Latency | p50 Latency | p95 Latency | p99 Latency | Cold Throughput |
+| :---------- | :---------- | :---------- | :---------- | :---------- | :-------------- |
+| 1 worker    | 40.7 ms     | 20.4 ms     | 149.3 ms    | 338.4 ms    | 25 req/s        |
+| 8 workers   | 40.9 ms     | 30.7 ms     | 92.7 ms     | 189.5 ms    | 190 req/s       |
+| 32 workers  | 227.7 ms    | 188.1 ms    | 587.3 ms    | 1 061.3 ms  | 127 req/s       |
+| 64 workers  | 264.8 ms    | 208.3 ms    | 749.8 ms    | 1 156.0 ms  | 194 req/s       |
 
-> **Note on 32/64-worker degradation**: at high concurrency the in-flight request
-> deduplication lock (`inFlightRequests`) serialises identical queries, which turns
-> parallelism into a queue. This is a known bottleneck being addressed in the next
-> performance phase. At realistic concurrency (≤ 8 workers per process) cold
-> performance is excellent and scales almost linearly.
+> **Hardware Context & Pool Protection**: Under 64 parallel workers on a 12-core host,
+> database connection saturation is actively managed by `maxFuzzyConcurrency` (semaphore),
+> gracefully falling back with `fuzzy_skipped` rather than starving the pool.
+> Primary key backward scan hazards are eliminated via `(id + 0) DESC` ordering.
 
 ### Hot Search (in-memory cache, zero DB I/O)
 
-| Concurrency | Avg | p50 | p95 | p99 | Throughput |
-| :---------- | :-- | :-- | :-- | :-- | :--------- |
-| 1 worker    | 0.057 ms | 0.038 ms | 0.126 ms | 0.188 ms | 17 377 req/s |
-| 8 workers   | 0.344 ms | 0.311 ms | 0.552 ms | 0.867 ms | 22 649 req/s |
-| 32 workers  | 1.958 ms | 1.835 ms | 3.382 ms | 4.234 ms | 15 257 req/s |
-| 64 workers  | 2.935 ms | 2.886 ms | 4.159 ms | 4.288 ms | 19 993 req/s |
+| Concurrency | Avg Latency | p50 Latency | p95 Latency | p99 Latency | Hot Throughput |
+| :---------- | :---------- | :---------- | :---------- | :---------- | :------------- |
+| 1 worker    | 4.02 ms     | 0.17 ms     | 15.3 ms     | 19.9 ms     | 249 req/s      |
+| 8 workers   | 11.32 ms    | 0.27 ms     | 48.3 ms     | 59.7 ms     | 689 req/s      |
+| 32 workers  | 46.15 ms    | 1.62 ms     | 216.8 ms    | 442.7 ms    | 632 req/s      |
+| 64 workers  | 50.82 ms    | 2.59 ms     | 220.9 ms    | 241.4 ms    | 1 056 req/s    |
 
-\*Numbers depend on hardware, dataset shape and query selectivity — run
-`npm run bench:real` against your own data. Full run data is stored in
-[`bench/baseline-1.4.1.json`](./bench/baseline-1.4.1.json).
+\*Full run details and path diagnostics are stored in [`bench/baseline-1.4.1.json`](./bench/baseline-1.4.1.json).
 
 ## 📊 Search Tiers Comparison
 
 | Tier         | Dataset Size | Engine Features                  | Indices Required        |
 | :----------- | :----------- | :-------------------------------- | :----------------------- |
 | **LITE**     | < 100k       | Basic `ILIKE`                     | None                     |
-| **STANDARD** | 100k - 1M    | Trigrams + FTS (hedged hybrid)    | GIN (FTS) + GIN (Trigram) |
+| **STANDARD** | 100k - 1M    | Trigrams + FTS (deterministic routing) | GIN (FTS) + GIN (Trigram) |
 | **ADVANCED** | > 1M         | `word_similarity` ranking         | GIN Trigram (`pg_trgm`) |
 | **VECTOR**   | Semantic     | OpenAI/Gemini                     | `pgvector` (HNSW)        |
 
-Note: ADVANCED still computes and sorts `word_similarity` in memory for every row that survives the `WHERE` filter — Postgres has no index type that can serve that ordering directly, so this tier trades index-only scans for a wider trigram-indexed pre-filter, not for order-preserving index lookups.
-
+Note: ADVANCED still computes and sorts `word_similarity` in memory for every row that survives the `WHERE` filter.
 
 ## 🛠️ Quick Start
 
-### 1. Interactive Setup
+### 1. Zero-Downtime Dictionary Creation (v3.0+)
 
-The easiest way to initialize your database and generate configuration:
+Build an unstemmed word dictionary table for high-precision typo corrections:
 
 ```bash
-npm run init
+npx pg-smart-search dict:create --table hadiths --column text --output hadiths_words
 ```
 
 ### 2. Basic Usage
@@ -84,30 +80,32 @@ const engine = new TrigramSearchEngine(adapter, {
   searchColumns: ["text", "title"],
   ftsColumn: "search_vector", // Enabled via Turbo Mode
   cacheProvider: new MemoryCacheProvider(),
-  defaultTTL: 3600,
+  dictionary: {
+    table: "hadiths_words",
+    threshold: 0.3,
+    minNdoc: 2,
+  },
 });
 
+// FTS search with automatic frequency-based order routing
 const results = await engine.search({
-  query: "prayrr", // Typo handled by Fuzzy fallback
-  language: "ru", // Supports automatic layout/transliteration correction
+  query: "knowledge actions",
+  orderBy: "auto", // 'relevance' (ts_rank), 'recency' ((id + 0) DESC), or 'auto'
 });
 
-// Keyset (cursor) pagination is a separate path: it bypasses fuzzy fallback
-// entirely and only works against the id-ordered STANDARD/LITE search.
-const nextPage = await engine.search({
-  query: "prayer",
-  cursor: lastSeenId,
+// Typo correction via Dictionary + OSA Reranking
+const corrected = await engine.search({
+  query: "knwoledge actinos",
 });
+// corrected.metadata.path === 'dictionary_fuzzy'
+// corrected.metadata.correctedFrom === 'knwoledge actinos'
 ```
 
-### 3. Integrated Migrations (v1.2)
+### 3. FTS Ordering Strategy (`orderBy`)
 
-You can now apply indices directly through the CLI:
-
-```bash
-npm run init
-# Choose "Apply migrations directly to database"
-```
+- `'relevance'` (default in relevance tiers): Evaluates `ts_rank` and sorts by `relevance DESC`.
+- `'recency'`: Sorts by `(id + 0) DESC`. By using the expression `(id + 0)`, PostgreSQL is forced to evaluate the GIN index via Bitmap Index Scan and heapsort the top rows, completely eliminating the 10+ second backward primary key index scan trap.
+- `'auto'` (default): Checks token frequencies against the dictionary. If all tokens are frequent ($ndoc > 2000$) and no selective filters are active, routes to `'recency'` for maximum speed; otherwise routes to `'relevance'`.
 
 ## 🔋 Advanced Features
 
