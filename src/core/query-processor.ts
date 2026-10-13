@@ -88,4 +88,62 @@ export class QueryProcessor {
         
         return { valid: true };
     }
+
+    /**
+     * Generates all edit-1 variants (Damerau-Levenshtein distance 1):
+     * - Deletions: remove 1 character
+     * - Transpositions: swap 2 adjacent characters
+     * - Substitutions: replace 1 character with an alphabet letter
+     * - Insertions: insert 1 alphabet letter
+     */
+    static generateEdit1Variants(word: string, alphabet?: string): string[] {
+        if (!word || word.length < 2) return [];
+        const isRu = /[а-яё]/i.test(word);
+        const chars = (alphabet || (isRu
+            ? 'абвгдеёжзийклмнопрстуфхцчшщъыьэюя'
+            : 'abcdefghijklmnopqrstuvwxyz')).split('');
+
+        const variants = new Set<string>();
+        const len = word.length;
+
+        // 1. Deletions (len >= 3)
+        if (len >= 3) {
+            for (let i = 0; i < len; i++) {
+                variants.add(word.slice(0, i) + word.slice(i + 1));
+            }
+        }
+
+        // 2. Transpositions (len >= 2)
+        for (let i = 0; i < len - 1; i++) {
+            variants.add(word.slice(0, i) + word[i + 1] + word[i] + word.slice(i + 2));
+        }
+
+        // 3. Substitutions (if len <= 12)
+        if (len <= 12) {
+            for (let i = 0; i < len; i++) {
+                const prefix = word.slice(0, i);
+                const suffix = word.slice(i + 1);
+                for (const c of chars) {
+                    if (c !== word[i]) {
+                        variants.add(prefix + c + suffix);
+                    }
+                }
+            }
+        }
+
+        // 4. Insertions (if len <= 10)
+        if (len <= 10) {
+            for (let i = 0; i <= len; i++) {
+                const prefix = word.slice(0, i);
+                const suffix = word.slice(i);
+                for (const c of chars) {
+                    variants.add(prefix + c + suffix);
+                }
+            }
+        }
+
+        // Exclude the original word itself if present
+        variants.delete(word);
+        return Array.from(variants);
+    }
 }
