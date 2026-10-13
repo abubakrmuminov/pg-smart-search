@@ -84,4 +84,7 @@ export interface DatabaseAdapter {
 
     /** Optional: pre-open pooled connections to avoid cold-start latency */
     warmup?(connections?: number, warmupSql?: string): Promise<void>;
+
+    /** Optional: inspect connection pool metrics to detect saturation */
+    getPoolStats?(): { total: number; idle: number; waiting: number; max: number };
 }

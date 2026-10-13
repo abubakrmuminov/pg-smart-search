@@ -210,6 +210,15 @@ export class PgAdapter implements DatabaseAdapter {
         }
     }
 
+    getPoolStats(): { total: number; idle: number; waiting: number; max: number } {
+        return {
+            total: this.pool.totalCount,
+            idle: this.pool.idleCount,
+            waiting: this.pool.waitingCount,
+            max: this.maxConnections,
+        };
+    }
+
     async end(): Promise<void> {
         await Promise.all([
             this.pool.end(),
