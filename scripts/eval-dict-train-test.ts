@@ -1,5 +1,6 @@
 import { Pool } from 'pg';
 import { performance } from 'perf_hooks';
+import { QueryProcessor } from '../src/core/query-processor';
 
 interface Sample {
     original: string;
@@ -11,35 +12,6 @@ interface Candidate {
     word: string;
     ndoc: number;
     sim: number;
-}
-
-// Optimal String Alignment (OSA) distance
-export function osaDistance(a: string, b: string): number {
-    const n = a.length;
-    const m = b.length;
-    if (n === 0) return m;
-    if (m === 0) return n;
-
-    const d: number[][] = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
-    for (let i = 0; i <= n; i++) d[i][0] = i;
-    for (let j = 0; j <= m; j++) d[0][j] = j;
-
-    for (let i = 1; i <= n; i++) {
-        const ai = a.charCodeAt(i - 1);
-        for (let j = 1; j <= m; j++) {
-            const bj = b.charCodeAt(j - 1);
-            const cost = ai === bj ? 0 : 1;
-            d[i][j] = Math.min(
-                d[i - 1][j] + 1,        // deletion
-                d[i][j - 1] + 1,        // insertion
-                d[i - 1][j - 1] + cost, // substitution
-            );
-            if (i > 1 && j > 1 && ai === b.charCodeAt(j - 2) && a.charCodeAt(i - 2) === bj) {
-                d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1); // transposition
-            }
-        }
-    }
-    return d[n][m];
 }
 
 // Typo generator
@@ -146,19 +118,28 @@ async function run() {
             }
         };
 
-        // Fetch top-30 candidates with dynamic threshold (0.2 for length <= 6, 0.3 for length > 6)
+        // Fetch candidates: UNION of GIN top-30 and B-Tree edit-1 variants
         const fetchTop30 = async (typo: string): Promise<Candidate[]> => {
             const threshold = typo.length <= 6 ? 0.2 : 0.3;
             await setThreshold(threshold);
+            const edits = QueryProcessor.generateEdit1Variants(typo);
             const sql = `
-                SELECT word, ndoc, similarity(word, $1) as sim
-                FROM hadiths_words
-                WHERE word % $1
-                  AND abs(length(word) - length($1)) <= 2
-                ORDER BY similarity(word, $1) DESC
-                LIMIT 30;
+                (
+                    SELECT word, ndoc, similarity(word, $1) as sim
+                    FROM hadiths_words
+                    WHERE word % $1
+                      AND abs(length(word) - length($1)) <= 2
+                    ORDER BY similarity(word, $1) DESC
+                    LIMIT 30
+                )
+                UNION
+                (
+                    SELECT word, ndoc, similarity(word, $1) as sim
+                    FROM hadiths_words
+                    WHERE word = ANY($2::text[]) AND ndoc >= 2
+                );
             `;
-            const res = await client.query(sql, [typo]);
+            const res = await client.query(sql, [typo, edits]);
             return res.rows.map(r => ({
                 word: r.word,
                 ndoc: Number(r.ndoc),
@@ -258,7 +239,7 @@ async function run() {
                 // Compute OSA for all candidates and filter
                 const maxOsa = s.typo.length <= 4 ? 1 : 2;
                 const filtered = candidates
-                    .map(c => ({ ...c, osa: osaDistance(s.typo, c.word) }))
+                    .map(c => ({ ...c, osa: QueryProcessor.osaDistance(s.typo, c.word) }))
                     .filter(c => c.osa <= maxOsa);
 
                 // Sort: osa ASC, ndoc DESC, sim DESC
@@ -284,11 +265,12 @@ async function run() {
                         }
                     }
 
-                    // Check if unresolvable (original word has the SAME minimal OSA distance as suggested)
-                    const osaOrig = osaDistance(s.typo, s.original);
+                    // Check if genuine tie (both original and suggested in pool with identical minimal OSA distance)
+                    const origInCand = filtered.find(c => c.word.toLowerCase() === s.original.toLowerCase());
+                    const osaOrig = origInCand ? origInCand.osa : QueryProcessor.osaDistance(s.typo, s.original);
                     const minOsaInCand = filtered.length > 0 ? filtered[0].osa : 999;
-                    const unresolvable = osaOrig === minOsaInCand;
-                    if (unresolvable) unresolvableCount++;
+                    const isGenuineTie = origInCand !== undefined && origInCand.osa === minOsaInCand;
+                    if (isGenuineTie) unresolvableCount++;
 
                     errors.push({
                         typo: s.typo,
@@ -296,13 +278,13 @@ async function run() {
                         original: s.original,
                         osaOrig,
                         osaSug: filtered[0]?.osa ?? 999,
-                        unresolvable,
+                        unresolvable: isGenuineTie,
                     });
                 }
             }
             latencies.sort((a, b) => a - b);
             return {
-                name: 'OSA Rerank (top-30, dynamic th 0.2/0.3, OSA<=2, ndoc DESC, sim DESC)',
+                name: 'OSA Rerank (top-30 GIN + Edit-1, OSA<=2, ndoc DESC, sim DESC)',
                 top1Raw: hits,
                 top1Lex: lexHits,
                 unresolvableCount,
