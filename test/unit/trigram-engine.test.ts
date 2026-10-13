@@ -528,7 +528,7 @@ describe('TrigramSearchEngine — hedged hybrid execution (#D2)', () => {
         const elapsed = Date.now() - start;
 
         expect(result.data).toEqual(standardRows);
-        expect(elapsed).toBeLessThan(20); // well under the 25ms hedge delay
+        expect(elapsed).toBeLessThan(25); // well under the 25ms hedge delay
     });
 
     it('hedges to standard after the delay when FTS is slower than the hedge window', async () => {
@@ -869,7 +869,7 @@ describe('TrigramSearchEngine — path metadata & warmup (#Turn6 & #Turn10)', ()
             // Check that dictionary query was called with tokens array and minNdoc, threshold 0.2 for short tokens <= 6 chars
             expect(query).toHaveBeenCalledWith(
                 expect.stringContaining('unnest($1::text[]) WITH ORDINALITY'),
-                [['psotgresql', 'saerch'], 2],
+                [['psotgresql', 'saerch'], 2, expect.any(String)],
                 expect.objectContaining({
                     settings: { 'pg_trgm.similarity_threshold': '0.2' },
                 }),

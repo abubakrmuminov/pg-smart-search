@@ -165,13 +165,31 @@ export class TrigramSearchEngine {
     private activeFuzzyQueries = 0;
 
     /**
-     * Non-blocking semaphore for fuzzy queries to prevent pool exhaustion (#Turn9).
-     * If all available slots are occupied, returns false immediately without queuing.
+     * Non-blocking protection for fuzzy queries against connection pool exhaustion.
+     * Reacts to real connection pool starvation (waiting connections or exhausted capacity).
+     * If explicit maxFuzzyConcurrency is configured, enforces that threshold.
+     * If getPoolStats is absent:
+     *   - for classic text fuzzy (no dictionary): enforces default limit 5
+     *   - when dictionary is configured: no artificial limit
      */
     private tryAcquireFuzzySlot(): boolean {
-        const limit = this.config.maxFuzzyConcurrency ?? 5;
-        if (this.activeFuzzyQueries >= limit) {
-            return false;
+        if (this.config.maxFuzzyConcurrency !== undefined) {
+            if (this.activeFuzzyQueries >= this.config.maxFuzzyConcurrency) {
+                return false;
+            }
+        } else if (this.adapter.getPoolStats) {
+            const stats = this.adapter.getPoolStats();
+            // Reject fuzzy fallback if queries are already queued waiting for connections
+            // or if the pool is fully leased with zero idle slots.
+            if (stats.waiting > 0 || (stats.idle === 0 && stats.total >= stats.max)) {
+                return false;
+            }
+        } else if (!this.config.dictionary) {
+            // Default protection limit for heavy classic text fuzzy table scans
+            const defaultLimit = 5;
+            if (this.activeFuzzyQueries >= defaultLimit) {
+                return false;
+            }
         }
         this.activeFuzzyQueries++;
         return true;
@@ -490,34 +508,61 @@ export class TrigramSearchEngine {
                 effectiveOrderBy = isFrequent ? 'recency' : 'relevance';
             }
 
+            const t0 = performance.now();
+            let roundTrips = 1;
+
             // Run FTS first with deterministic ordering
+            const tFtsStart = performance.now();
             let results = await this.ftsStrategy.search<T>(normalized, {
                 ...options,
                 orderBy: effectiveOrderBy,
             });
+            const ftsFirstMs = performance.now() - tFtsStart;
             path = effectiveOrderBy === 'recency' ? 'fts_recency' : 'fts_relevance';
+
+            let ilikeMs: number | undefined;
+            let dictLookupMs: number | undefined;
+            let ftsCorrectedMs: number | undefined;
 
             // If FTS returned 0 rows, run ILIKE and Dictionary Fuzzy concurrently (#Turn12)
             if (results.data.length === 0) {
                 const isRu = language === 'ru';
                 const layoutQuery = isRu && /^[a-z0-9\s.,!?;:]+$/i.test(normalized) ? QueryProcessor.convertLayout(normalized) : null;
 
+                const tIlikeStart = performance.now();
+                const standardPromise = this.standardSearch<T>(normalized, options).then(res => {
+                    ilikeMs = performance.now() - tIlikeStart;
+                    return res;
+                });
+
                 const [standardRes, dictRes, dictLayoutRes] = await Promise.all([
-                    this.standardSearch<T>(normalized, options),
+                    standardPromise,
                     this.dictionaryFuzzySearch<T>(normalized, options),
                     layoutQuery ? this.dictionaryFuzzySearch<T>(layoutQuery, options) : Promise.resolve(null),
                 ]);
 
-                if (dictRes && dictRes.data.length > 0) {
+                // Deterministic priority rule (#Turn14):
+                // 1. If standard (ILIKE) matches an exact substring in the data, return it directly without alteration
+                // 2. Otherwise, if dictionary found a fuzzy typo correction, return dictionary_fuzzy with correctedFrom
+                // 3. Otherwise, if layout correction found a match, return dictionary_fuzzy
+                if (standardRes && standardRes.data.length > 0) {
+                    results = standardRes;
+                    path = 'standard';
+                    roundTrips = 2; // fts_first + standard
+                } else if (dictRes && dictRes.data.length > 0) {
                     results = dictRes;
                     path = 'dictionary_fuzzy';
+                    roundTrips = 3; // fts_first + dict_lookup + fts_corrected
+                    dictLookupMs = results.metadata?.dict_lookup_ms as number | undefined;
+                    ftsCorrectedMs = results.metadata?.fts_corrected_ms as number | undefined;
                 } else if (dictLayoutRes && dictLayoutRes.data.length > 0) {
                     results = dictLayoutRes;
                     path = 'dictionary_fuzzy';
-                } else if (standardRes && standardRes.data.length > 0) {
-                    results = standardRes;
-                    path = 'standard';
+                    roundTrips = 3;
+                    dictLookupMs = results.metadata?.dict_lookup_ms as number | undefined;
+                    ftsCorrectedMs = results.metadata?.fts_corrected_ms as number | undefined;
                 } else {
+                    roundTrips = 2;
                     // Fallback to text fuzzy and RU fallbacks
                     const corrected = isRu && /^[a-z0-9\s.,!?;:]+$/i.test(normalized)
                         ? QueryProcessor.convertLayout(normalized) : normalized;
@@ -560,10 +605,24 @@ export class TrigramSearchEngine {
                 }
             }
 
+            const totalMs = performance.now() - t0;
+            const finalTimings: Record<string, number> = {
+                total_ms: parseFloat(totalMs.toFixed(2)),
+                fts_first_ms: parseFloat(ftsFirstMs.toFixed(2)),
+            };
+            if (ilikeMs !== undefined) finalTimings.ilike_ms = parseFloat(ilikeMs.toFixed(2));
+            if (dictLookupMs !== undefined) finalTimings.dict_lookup_ms = parseFloat(dictLookupMs.toFixed(2));
+            if (ftsCorrectedMs !== undefined) finalTimings.fts_corrected_ms = parseFloat(ftsCorrectedMs.toFixed(2));
+
             if (options.abortSignal?.aborted) {
                 results.metadata = { ...results.metadata, aborted: true };
             } else {
-                results.metadata = { ...results.metadata, path };
+                results.metadata = {
+                    ...results.metadata,
+                    path,
+                    roundTrips,
+                    timings: finalTimings,
+                };
             }
             return results;
         }
@@ -781,6 +840,11 @@ export class TrigramSearchEngine {
         // Dynamic threshold: 0.2 for short tokens <= 6 chars, otherwise configured threshold or 0.3 (#Turn13)
         const threshold = tokens.some(t => t.length <= 6) ? 0.2 : (dict.threshold ?? 0.3);
 
+        const editsObj: Record<string, string[]> = {};
+        for (const tok of tokens) {
+            editsObj[tok] = QueryProcessor.generateEdit1Variants(tok);
+        }
+
         const sql = `
             SELECT 
                 t.ord, 
@@ -796,33 +860,46 @@ export class TrigramSearchEngine {
             LEFT JOIN LATERAL (
                 SELECT json_agg(json_build_object('word', w.word, 'ndoc', w.ndoc, 'sim', w.sim)) AS candidates
                 FROM (
-                    SELECT w2.word, w2.ndoc, similarity(w2.word, t.tok) AS sim
-                    FROM ${dictTable} w2
-                    WHERE exact.word IS NULL
-                      AND length(t.tok) >= 3
-                      AND w2.word % t.tok
-                      AND w2.ndoc >= $2
-                      AND abs(length(w2.word) - length(t.tok)) <= 2
-                      ${levFilter}
-                    ORDER BY similarity(w2.word, t.tok) DESC
-                    LIMIT 30
+                    (
+                        SELECT w2.word, w2.ndoc, similarity(w2.word, t.tok) AS sim
+                        FROM ${dictTable} w2
+                        WHERE exact.word IS NULL
+                          AND length(t.tok) >= 3
+                          AND w2.word % t.tok
+                          AND w2.ndoc >= $2
+                          AND abs(length(w2.word) - length(t.tok)) <= 2
+                          ${levFilter}
+                        ORDER BY similarity(w2.word, t.tok) DESC
+                        LIMIT 30
+                    )
+                    UNION
+                    (
+                        SELECT w3.word, w3.ndoc, similarity(w3.word, t.tok) AS sim
+                        FROM ${dictTable} w3
+                        WHERE exact.word IS NULL
+                          AND ($3::jsonb ? t.tok)
+                          AND w3.word IN (SELECT jsonb_array_elements_text($3::jsonb->t.tok))
+                          AND w3.ndoc >= $2
+                    )
                 ) w
             ) c ON exact.word IS NULL
             ORDER BY t.ord;
         `;
 
         try {
+            const tLookup0 = performance.now();
             const startDb = Date.now();
             const rows = await this.adapter.query<{
                 ord: number;
                 tok: string;
                 exact_word: string | null;
                 candidates: { word: string; ndoc: number; sim: number }[] | null;
-            }>(sql, [tokens, minNdoc], {
+            }>(sql, [tokens, minNdoc, JSON.stringify(editsObj)], {
                 signal: options.abortSignal,
                 settings: { 'pg_trgm.similarity_threshold': String(threshold) },
             });
             this.metrics.recordDbLatency(Date.now() - startDb);
+            const dictLookupMs = performance.now() - tLookup0;
 
             let hasCorrection = false;
             const finalTokens: string[] = [];
@@ -873,12 +950,16 @@ export class TrigramSearchEngine {
             }
 
             // Run FTS on corrected query
+            const tCorrected0 = performance.now();
             const ftsRes = await this.ftsStrategy.search<T>(correctedQuery, options);
+            const ftsCorrectedMs = performance.now() - tCorrected0;
             if (ftsRes.data.length > 0) {
                 ftsRes.metadata = {
                     ...ftsRes.metadata,
                     correctedFrom: options.query,
                     path: 'dictionary_fuzzy',
+                    dict_lookup_ms: parseFloat(dictLookupMs.toFixed(2)),
+                    fts_corrected_ms: parseFloat(ftsCorrectedMs.toFixed(2)),
                 };
                 return ftsRes;
             }
