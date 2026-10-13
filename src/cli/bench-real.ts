@@ -15,7 +15,14 @@ interface Row { id: number; text: string; source: string; }
 
 export type Category = 'exact' | 'substring' | 'typo' | 'miss';
 export interface BenchQuery { q: string; category: Category; }
-export interface Sample { ms: number; category: Category; path: string; }
+export interface Sample {
+    ms: number;
+    category: Category;
+    path: string;
+    roundTrips?: number;
+    timings?: Record<string, number>;
+    q?: string;
+}
 
 // Statistical helper to calculate exact percentiles with linear interpolation
 function getPercentile(sortedArray: number[], percentile: number): number {
@@ -117,6 +124,9 @@ async function runConcurrentBench(
                 ms,
                 category: item.category,
                 path: String(res.metadata?.path ?? '?'),
+                roundTrips: res.metadata?.roundTrips as number | undefined,
+                timings: res.metadata?.timings as Record<string, number> | undefined,
+                q: item.q,
             });
         }
     };
@@ -166,9 +176,101 @@ function reportBreakdown(samples: Sample[], key: 'category' | 'path'): Record<st
     return result;
 }
 
+function reportCategoryByPathTable(samples: Sample[]): Record<string, Record<string, number>> {
+    const categories: Category[] = ['exact', 'substring', 'typo', 'miss'];
+    const paths = Array.from(new Set(samples.map(s => s.path))).sort();
+
+    const matrix: Record<string, Record<string, number>> = {};
+    for (const cat of categories) {
+        matrix[cat] = {};
+        for (const p of paths) {
+            matrix[cat][p] = 0;
+        }
+    }
+
+    for (const s of samples) {
+        if (!matrix[s.category]) matrix[s.category] = {};
+        matrix[s.category][s.path] = (matrix[s.category][s.path] || 0) + 1;
+    }
+
+    console.log(pc.yellow('\n     📊 Contingency Matrix: Category × Execution Path'));
+    const header = '     Category'.padEnd(16) + paths.map(p => p.padStart(17)).join('') + 'Total'.padStart(10);
+    console.log(pc.bold(header));
+    console.log('     ' + '-'.repeat(header.length - 5));
+
+    for (const cat of categories) {
+        let rowTotal = 0;
+        let line = `     ${cat.padEnd(11)}`;
+        for (const p of paths) {
+            const count = matrix[cat][p] || 0;
+            rowTotal += count;
+            line += String(count).padStart(17);
+        }
+        line += String(rowTotal).padStart(10);
+        console.log(line);
+    }
+    console.log('');
+    return matrix;
+}
+
+function reportStageBreakdown(samples: Sample[]): Record<string, { count: number; p50: number; p95: number; avg: number }> {
+    const dictSamples = samples.filter(s => s.path === 'dictionary_fuzzy');
+    const result: Record<string, { count: number; p50: number; p95: number; avg: number }> = {};
+    if (dictSamples.length === 0) return result;
+
+    const stages: Record<string, number[]> = {
+        total: [],
+        fts_first: [],
+        dict_lookup: [],
+        ilike: [],
+        fts_corrected: [],
+    };
+    const roundTrips: number[] = [];
+
+    for (const s of dictSamples) {
+        if (s.roundTrips !== undefined) roundTrips.push(s.roundTrips);
+        const t = s.timings;
+        if (t) {
+            if (t.total_ms !== undefined) stages.total.push(t.total_ms);
+            if (t.fts_first_ms !== undefined) stages.fts_first.push(t.fts_first_ms);
+            if (t.dict_lookup_ms !== undefined) stages.dict_lookup.push(t.dict_lookup_ms);
+            if (t.ilike_ms !== undefined) stages.ilike.push(t.ilike_ms);
+            if (t.fts_corrected_ms !== undefined) stages.fts_corrected.push(t.fts_corrected_ms);
+        }
+    }
+
+    console.log(pc.yellow(`\n     ⏱️  Stage Latencies for dictionary_fuzzy (N=${dictSamples.length}):`));
+    console.log(pc.bold('     Stage'.padEnd(18) + 'Count'.padStart(8) + 'p50 (ms)'.padStart(12) + 'p95 (ms)'.padStart(12) + 'Avg (ms)'.padStart(12)));
+    console.log('     ' + '-'.repeat(62));
+
+    for (const [stage, arr] of Object.entries(stages)) {
+        if (arr.length === 0) continue;
+        arr.sort((a, b) => a - b);
+        const p50 = parseFloat(getPercentile(arr, 50).toFixed(2));
+        const p95 = parseFloat(getPercentile(arr, 95).toFixed(2));
+        const avg = parseFloat((arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(2));
+        result[stage] = { count: arr.length, p50, p95, avg };
+        console.log(`     ${stage.padEnd(18)}${String(arr.length).padStart(8)}${p50.toFixed(2).padStart(12)}${p95.toFixed(2).padStart(12)}${avg.toFixed(2).padStart(12)}`);
+    }
+
+    if (roundTrips.length > 0) {
+        const avgRt = (roundTrips.reduce((a, b) => a + b, 0) / roundTrips.length).toFixed(1);
+        console.log(pc.dim(`     Avg SQL round-trips: ${avgRt}`));
+    }
+    return result;
+}
+
+function reportSlowestQueries(samples: Sample[], topN = 5): void {
+    const sorted = [...samples].sort((a, b) => b.ms - a.ms).slice(0, topN);
+    console.log(pc.yellow(`\n     🐢 Top ${topN} Slowest Queries:`));
+    for (const s of sorted) {
+        console.log(pc.dim(`     [${s.category}] "${s.q}" -> path=${s.path} took ${s.ms.toFixed(1)}ms`));
+    }
+}
+
 const DB_CONFIG = {
     host: process.env.PG_HOST || 'localhost',
-    port: Number(process.env.PG_PORT) || 5433,
+    port: Number(process.env.PG_PORT) || (process.env.PG_HOST === 'postgres' ? 5432 : 5433),
     user: process.env.PG_USER || 'bench',
     password: process.env.PG_PASSWORD || 'bench',
     database: process.env.PG_DATABASE || 'bench',
@@ -234,8 +336,8 @@ async function runRealBench() {
         }
         console.log(pc.green(`✅ Verified database table "hadiths" contains ${rowCount.toLocaleString()} rows.`));
 
-        // Generate query dictionary with categories
-        const queries = await buildQuerySet(adapter, 'hadiths', 'text', 150);
+        // Generate query dictionary with categories (exactly 75 per category = 300 total)
+        const queries = await buildQuerySet(adapter, 'hadiths', 'text', 75);
         console.log(pc.green(`✅ Generated dictionary of ${queries.length} realistic categorized search queries.`));
 
         // Phase 0: Measure True Cold Start
@@ -314,10 +416,15 @@ async function runRealBench() {
             const catStats = reportBreakdown(coldRes.samples, 'category');
             console.log(pc.dim('    Breakdown by Execution Path:'));
             const pathStats = reportBreakdown(coldRes.samples, 'path');
+            const matrix = reportCategoryByPathTable(coldRes.samples);
+            const stageStats = reportStageBreakdown(coldRes.samples);
+            reportSlowestQueries(coldRes.samples, 5);
             const dockerStats = getDockerStats();
             console.log(pc.cyan(`    Docker Container Stats: ${dockerStats}`));
             reportData.cold[concurrency].categories = catStats;
             reportData.cold[concurrency].paths = pathStats;
+            reportData.cold[concurrency].matrix = matrix;
+            reportData.cold[concurrency].stages = stageStats;
             reportData.cold[concurrency].docker = dockerStats;
 
             console.log(pc.yellow(`  • Priming in-memory cache...`));

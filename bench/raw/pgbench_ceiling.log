@@ -1,0 +1,12 @@
+transaction type: /tmp/select1.sql
+scaling factor: 1
+query mode: simple
+number of clients: 64
+number of threads: 12
+maximum number of tries: 1
+duration: 10 s
+number of transactions actually processed: 52566
+number of failed transactions: 0 (0.000%)
+latency average = 11.999 ms
+initial connection time = 260.285 ms
+tps = 5333.939996 (without initial connection time)

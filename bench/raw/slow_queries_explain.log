@@ -1,0 +1,132 @@
+
+============================================================
+EXPLAIN (ANALYZE, BUFFERS) for FTS 'strikes'
+============================================================
+Word 'strikes' ndoc in dictionary: 1141
+Limit  (cost=11835.38..11835.43 rows=20 width=48) (actual time=147.647..147.653 rows=20 loops=1)
+  Buffers: shared hit=4068
+  ->  Sort  (cost=11835.38..11848.05 rows=5067 width=48) (actual time=147.644..147.647 rows=20 loops=1)
+        Sort Key: (ts_rank(search_vector, '''strike'''::tsquery, 32)) DESC
+        Sort Method: top-N heapsort  Memory: 27kB
+        Buffers: shared hit=4068
+        ->  Bitmap Heap Scan on hadiths  (cost=47.81..11700.55 rows=5067 width=48) (actual time=8.105..143.132 rows=4799 loops=1)
+              Recheck Cond: (search_vector @@ '''strike'''::tsquery)
+              Heap Blocks: exact=4058
+              Buffers: shared hit=4065
+              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..46.54 rows=5067 width=0) (actual time=6.776..6.777 rows=4799 loops=1)
+                    Index Cond: (search_vector @@ '''strike'''::tsquery)
+                    Buffers: shared hit=7
+Planning:
+  Buffers: shared hit=136
+Planning Time: 23.356 ms
+Execution Time: 148.349 ms
+
+============================================================
+EXPLAIN (ANALYZE, BUFFERS) for FTS 'strikers'
+============================================================
+Word 'strikers' ndoc in dictionary: 127
+Limit  (cost=1945.93..1945.98 rows=20 width=48) (actual time=3.247..3.254 rows=20 loops=1)
+  Buffers: shared hit=242
+  ->  Sort  (cost=1945.93..1947.30 rows=550 width=48) (actual time=3.245..3.248 rows=20 loops=1)
+        Sort Key: (ts_rank(search_vector, '''striker'''::tsquery, 32)) DESC
+        Sort Method: top-N heapsort  Memory: 27kB
+        Buffers: shared hit=242
+        ->  Bitmap Heap Scan on hadiths  (cost=19.97..1931.29 rows=550 width=48) (actual time=0.255..3.057 rows=251 loops=1)
+              Recheck Cond: (search_vector @@ '''striker'''::tsquery)
+              Heap Blocks: exact=238
+              Buffers: shared hit=242
+              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..19.83 rows=550 width=0) (actual time=0.185..0.186 rows=251 loops=1)
+                    Index Cond: (search_vector @@ '''striker'''::tsquery)
+                    Buffers: shared hit=4
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.742 ms
+Execution Time: 3.607 ms
+
+============================================================
+EXPLAIN (ANALYZE, BUFFERS) for FTS 'killers'
+============================================================
+Word 'killers' ndoc in dictionary: 306
+Limit  (cost=6591.90..6591.95 rows=20 width=48) (actual time=35.585..35.592 rows=20 loops=1)
+  Buffers: shared hit=1492
+  ->  Sort  (cost=6591.90..6597.56 rows=2267 width=48) (actual time=35.582..35.585 rows=20 loops=1)
+        Sort Key: (ts_rank(search_vector, '''killer'''::tsquery, 32)) DESC
+        Sort Method: top-N heapsort  Memory: 27kB
+        Buffers: shared hit=1492
+        ->  Bitmap Heap Scan on hadiths  (cost=28.98..6531.57 rows=2267 width=48) (actual time=1.203..33.908 rows=1595 loops=1)
+              Recheck Cond: (search_vector @@ '''killer'''::tsquery)
+              Heap Blocks: exact=1487
+              Buffers: shared hit=1492
+              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..28.42 rows=2267 width=0) (actual time=0.850..0.851 rows=1595 loops=1)
+                    Index Cond: (search_vector @@ '''killer'''::tsquery)
+                    Buffers: shared hit=5
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.411 ms
+Execution Time: 35.863 ms
+
+============================================================
+EXPLAIN (ANALYZE, BUFFERS) for FTS 'driving'
+============================================================
+Word 'driving' ndoc in dictionary: 1787
+Limit  (cost=9365.18..9365.23 rows=20 width=48) (actual time=63.396..63.402 rows=20 loops=1)
+  Buffers: shared hit=3101
+  ->  Sort  (cost=9365.18..9374.18 rows=3600 width=48) (actual time=63.393..63.396 rows=20 loops=1)
+        Sort Key: (ts_rank(search_vector, '''drive'''::tsquery, 32)) DESC
+        Sort Method: top-N heapsort  Memory: 27kB
+        Buffers: shared hit=3101
+        ->  Bitmap Heap Scan on hadiths  (cost=40.11..9269.38 rows=3600 width=48) (actual time=2.464..61.140 rows=3408 loops=1)
+              Recheck Cond: (search_vector @@ '''drive'''::tsquery)
+              Heap Blocks: exact=3096
+              Buffers: shared hit=3101
+              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..39.21 rows=3600 width=0) (actual time=1.648..1.648 rows=3408 loops=1)
+                    Index Cond: (search_vector @@ '''drive'''::tsquery)
+                    Buffers: shared hit=5
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.462 ms
+Execution Time: 63.643 ms
+
+============================================================
+EXPLAIN (ANALYZE, BUFFERS) for FTS 'suffer'
+============================================================
+Word 'suffer' ndoc in dictionary: 343
+Limit  (cost=4254.82..4254.87 rows=20 width=48) (actual time=14.179..14.185 rows=20 loops=1)
+  Buffers: shared hit=1248
+  ->  Sort  (cost=4254.82..4258.15 rows=1333 width=48) (actual time=14.176..14.179 rows=20 loops=1)
+        Sort Key: (ts_rank(search_vector, '''suffer'''::tsquery, 32)) DESC
+        Sort Method: top-N heapsort  Memory: 27kB
+        Buffers: shared hit=1248
+        ->  Bitmap Heap Scan on hadiths  (cost=24.08..4219.35 rows=1333 width=48) (actual time=0.892..13.513 rows=1308 loops=1)
+              Recheck Cond: (search_vector @@ '''suffer'''::tsquery)
+              Heap Blocks: exact=1243
+              Buffers: shared hit=1248
+              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..23.75 rows=1333 width=0) (actual time=0.643..0.643 rows=1308 loops=1)
+                    Index Cond: (search_vector @@ '''suffer'''::tsquery)
+                    Buffers: shared hit=5
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.341 ms
+Execution Time: 14.378 ms
+
+============================================================
+EXPLAIN (ANALYZE, BUFFERS) for FTS 'police'
+============================================================
+Word 'police' ndoc in dictionary: 33004
+Limit  (cost=22219.31..22219.36 rows=20 width=48) (actual time=317.035..317.043 rows=20 loops=1)
+  Buffers: shared hit=11994
+  ->  Sort  (cost=22219.31..22304.89 rows=34233 width=48) (actual time=317.032..317.036 rows=20 loops=1)
+        Sort Key: (ts_rank(search_vector, '''polic'''::tsquery, 32)) DESC
+        Sort Method: top-N heapsort  Memory: 27kB
+        Buffers: shared hit=11994
+        ->  Bitmap Heap Scan on hadiths  (cost=246.31..21308.38 rows=34233 width=48) (actual time=17.814..302.551 rows=33214 loops=1)
+              Recheck Cond: (search_vector @@ '''polic'''::tsquery)
+              Heap Blocks: exact=11981
+              Buffers: shared hit=11994
+              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..237.75 rows=34233 width=0) (actual time=14.718..14.718 rows=33214 loops=1)
+                    Index Cond: (search_vector @@ '''polic'''::tsquery)
+                    Buffers: shared hit=13
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.337 ms
+Execution Time: 317.669 ms

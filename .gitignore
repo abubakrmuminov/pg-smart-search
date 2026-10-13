@@ -1,6 +1,7 @@
 node_modules/
 dist/
 *.log
+!bench/raw/*.log
 .env
 .DS_Store
 package-lock.json

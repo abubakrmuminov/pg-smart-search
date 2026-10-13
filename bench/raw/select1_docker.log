@@ -1,0 +1,82 @@
+================================================================
+🔌 SELECT 1 BENCHMARK & CLIENT BOTTLENECK DIAGNOSTICS
+Target: postgres:5432 (bench)
+================================================================
+
+--- Running Concurrency = 1 (1000 iterations) ---
+{
+  "concurrency": 1,
+  "iterations": 1000,
+  "elapsedMs": "1120.3",
+  "rps": "892.6",
+  "poolStats": {
+    "maxTotalCount": 1,
+    "minIdleCount": 0,
+    "maxWaitingCount": 0
+  },
+  "eventLoopDelayMs": {
+    "resolution": 10,
+    "min": "9.110",
+    "p50": "10.232",
+    "mean": "10.485",
+    "p95": "12.632",
+    "p99": "18.203",
+    "max": "19.317"
+  },
+  "totalLatencyMs": {
+    "p50": "0.880",
+    "p90": "1.445",
+    "p95": "1.765",
+    "p99": "3.987",
+    "avg": "1.071"
+  },
+  "connectLatencyMs": {
+    "p50": "0.049",
+    "p95": "0.168",
+    "avg": "0.094"
+  },
+  "queryLatencyMs": {
+    "p50": "0.827",
+    "p95": "1.645",
+    "avg": "0.977"
+  }
+}
+
+--- Running Concurrency = 64 (5000 iterations) ---
+{
+  "concurrency": 64,
+  "iterations": 5000,
+  "elapsedMs": "1768.8",
+  "rps": "2826.8",
+  "poolStats": {
+    "maxTotalCount": 64,
+    "minIdleCount": 0,
+    "maxWaitingCount": 0
+  },
+  "eventLoopDelayMs": {
+    "resolution": 10,
+    "min": "10.289",
+    "p50": "15.852",
+    "mean": "18.967",
+    "p95": "31.965",
+    "p99": "39.911",
+    "max": "68.813"
+  },
+  "totalLatencyMs": {
+    "p50": "15.117",
+    "p90": "29.343",
+    "p95": "35.163",
+    "p99": "328.645",
+    "avg": "22.350"
+  },
+  "connectLatencyMs": {
+    "p50": "0.012",
+    "p95": "0.052",
+    "avg": "4.193"
+  },
+  "queryLatencyMs": {
+    "p50": "15.105",
+    "p95": "34.638",
+    "avg": "18.157"
+  }
+}

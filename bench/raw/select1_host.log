@@ -1,0 +1,82 @@
+================================================================
+ЁЯФМ SELECT 1 BENCHMARK & CLIENT BOTTLENECK DIAGNOSTICS
+Target: localhost:5433 (bench)
+================================================================
+
+--- Running Concurrency = 1 (1000 iterations) ---
+{
+  "concurrency": 1,
+  "iterations": 1000,
+  "elapsedMs": "2369.3",
+  "rps": "422.1",
+  "poolStats": {
+    "maxTotalCount": 1,
+    "minIdleCount": 0,
+    "maxWaitingCount": 0
+  },
+  "eventLoopDelayMs": {
+    "resolution": 10,
+    "min": "9.159",
+    "p50": "10.674",
+    "mean": "10.877",
+    "p95": "12.665",
+    "p99": "16.556",
+    "max": "19.153"
+  },
+  "totalLatencyMs": {
+    "p50": "2.040",
+    "p90": "3.071",
+    "p95": "3.930",
+    "p99": "5.780",
+    "avg": "2.331"
+  },
+  "connectLatencyMs": {
+    "p50": "0.043",
+    "p95": "0.137",
+    "avg": "0.099"
+  },
+  "queryLatencyMs": {
+    "p50": "1.996",
+    "p95": "3.801",
+    "avg": "2.232"
+  }
+}
+
+--- Running Concurrency = 64 (5000 iterations) ---
+{
+  "concurrency": 64,
+  "iterations": 5000,
+  "elapsedMs": "2767.9",
+  "rps": "1806.4",
+  "poolStats": {
+    "maxTotalCount": 64,
+    "minIdleCount": 0,
+    "maxWaitingCount": 0
+  },
+  "eventLoopDelayMs": {
+    "resolution": 10,
+    "min": "13.066",
+    "p50": "23.003",
+    "mean": "27.719",
+    "p95": "50.790",
+    "p99": "75.235",
+    "max": "81.986"
+  },
+  "totalLatencyMs": {
+    "p50": "24.522",
+    "p90": "49.051",
+    "p95": "62.003",
+    "p99": "337.461",
+    "avg": "35.030"
+  },
+  "connectLatencyMs": {
+    "p50": "0.026",
+    "p95": "0.138",
+    "avg": "5.800"
+  },
+  "queryLatencyMs": {
+    "p50": "24.464",
+    "p95": "54.066",
+    "avg": "29.229"
+  }
+}

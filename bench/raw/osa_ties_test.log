@@ -1,0 +1,66 @@
+================================================================================
+🔬 TRAIN/TEST DICTIONARY RANKING WITH OSA (DAMERAU) RERANKING
+================================================================================
+Dictionary contains 82897 words.
+Sampling words from hadiths_words (length >= 5, ndoc >= 5)...
+Generated 1000 clean non-word typos.
+Split: 500 train / 500 test.
+
+================================================================================
+PHASE 1: EVALUATION ON TRAIN SET (500 samples)
+================================================================================
+Train OSA Top-1 Raw: 427/500 (85.40%)
+Train OSA Top-1 Lex: 438/500 (87.60%)
+Train Unresolvable:  73/500 (14.60%)
+
+================================================================================
+PHASE 2: EVALUATION ON UNSEEN TEST SET (500 samples)
+================================================================================
+
+📊 TEST SET RESULTS (N = 500):
+-------------------------------------------------------------------------------------
+| Method                                      | Top-1 Raw | Top-1 Lex | p50 (ms) | p95 (ms) |
+-------------------------------------------------------------------------------------
+| Old Standard (sim DESC, ndoc DESC, th=0.3)  | 60.8%     | 68.2%     | 3.62     | 7.39     |
+| Two-Stage Alpha (top-20 sim, len<=2, alpha=0.002, th=0.3) | 63.2%     | 70.6%     | 4.21     | 9.11     |
+| OSA Rerank (top-30 GIN + Edit-1, OSA<=2, ndoc DESC, sim DESC) | 86.0%     | 87.8%     | 11.18    | 24.13    |
+-------------------------------------------------------------------------------------
+
+Unresolvable Errors on Test Set: 70 / 500 (14.00%)
+(These are cases where candidate and original have identical minimal OSA distance, e.g. hohbs->hobbs/hohns)
+
+30 SAMPLE ERRORS ON TEST SET (OSA Rerank):
+┌─────────┬───────────────┬───────────────┬────────────────┬─────────┬──────────┬──────────────┐
+│ (index) │ typo          │ suggested     │ original       │ OSA Sug │ OSA Orig │ unresolvable │
+├─────────┼───────────────┼───────────────┼────────────────┼─────────┼──────────┼──────────────┤
+│ 0       │ 'talor'       │ 'taylor'      │ 'tailor'       │ 1       │ 1        │ 'YES'        │
+│ 1       │ 'overshadowd' │ 'overshadows' │ 'overshadowed' │ 1       │ 1        │ 'YES'        │
+│ 2       │ 'sohving'     │ 'solving'     │ 'shoving'      │ 1       │ 1        │ 'YES'        │
+│ 3       │ 'informrs'    │ 'informs'     │ 'informers'    │ 1       │ 1        │ 'YES'        │
+│ 4       │ 'gogue'       │ 'rogue'       │ 'gouge'        │ 1       │ 1        │ 'YES'        │
+│ 5       │ 'rogre'       │ 'roger'       │ 'rogge'        │ 1       │ 1        │ 'YES'        │
+│ 6       │ 'loozs'       │ 'looks'       │ 'looms'        │ 1       │ 1        │ 'YES'        │
+│ 7       │ 'tdhg'        │ 'thg'         │ 'tadhg'        │ 1       │ 1        │ 'YES'        │
+│ 8       │ 'worrey'      │ 'worry'       │ 'worley'       │ 1       │ 1        │ 'YES'        │
+│ 9       │ 'moms'        │ 'mums'        │ 'momis'        │ 1       │ 1        │ 'YES'        │
+│ 10      │ 'snecks'      │ 'sneaks'      │ 'specks'       │ 1       │ 1        │ 'YES'        │
+│ 11      │ 'swapming'    │ 'swapping'    │ 'swamping'     │ 1       │ 1        │ 'YES'        │
+│ 12      │ 'trke'        │ 'take'        │ 'trike'        │ 1       │ 1        │ 'YES'        │
+│ 13      │ 'displas'     │ 'display'     │ 'displays'     │ 1       │ 1        │ 'YES'        │
+│ 14      │ 'beyone'      │ 'beyond'      │ 'beyonce'      │ 1       │ 1        │ 'YES'        │
+│ 15      │ 'nazisl'      │ 'nazis'       │ 'nazism'       │ 1       │ 1        │ 'YES'        │
+│ 16      │ 'grixm'       │ 'grim'        │ 'grimm'        │ 1       │ 1        │ 'YES'        │
+│ 17      │ 'eldes'       │ 'elders'      │ 'eludes'       │ 1       │ 1        │ 'YES'        │
+│ 18      │ 'jenne'       │ 'jenny'       │ 'jeanne'       │ 1       │ 1        │ 'YES'        │
+│ 19      │ 'unell'       │ 'knell'       │ 'unwell'       │ 1       │ 1        │ 'YES'        │
+│ 20      │ 'scara'       │ 'scare'       │ 'scala'        │ 1       │ 1        │ 'YES'        │
+│ 21      │ 'bogn'        │ 'born'        │ 'bogan'        │ 1       │ 1        │ 'YES'        │
+│ 22      │ 'salyer'      │ 'sawyer'      │ 'slayer'       │ 1       │ 1        │ 'YES'        │
+│ 23      │ 'borader'     │ 'border'      │ 'broader'      │ 1       │ 1        │ 'YES'        │
+│ 24      │ 'deace'       │ 'peace'       │ 'deface'       │ 1       │ 1        │ 'YES'        │
+│ 25      │ 'haret'       │ 'hart'        │ 'havret'       │ 1       │ 1        │ 'YES'        │
+│ 26      │ 'steamr'      │ 'steam'       │ 'steamer'      │ 1       │ 1        │ 'YES'        │
+│ 27      │ 'lears'       │ 'fears'       │ 'leaps'        │ 1       │ 1        │ 'YES'        │
+│ 28      │ 'graps'       │ 'grape'       │ 'grasp'        │ 1       │ 1        │ 'YES'        │
+│ 29      │ 'linse'       │ 'line'        │ 'lines'        │ 1       │ 1        │ 'YES'        │
+└─────────┴───────────────┴───────────────┴────────────────┴─────────┴──────────┴──────────────┘

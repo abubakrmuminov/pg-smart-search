@@ -1,0 +1,8 @@
+================================================================
+⚡ MULTI-WORKER SELECT 1 SCALING (worker_threads)
+Target: postgres:5432 (bench)
+================================================================
+Workers:  1 | Concurrency: 64 | Time:  5276.6 ms | RPS:   1516.1
+Workers:  2 | Concurrency: 64 | Time:  3211.9 ms | RPS:   2490.8
+Workers:  4 | Concurrency: 64 | Time:  2526.1 ms | RPS:   3166.9
+Workers:  8 | Concurrency: 64 | Time:  2922.6 ms | RPS:   2737.3
