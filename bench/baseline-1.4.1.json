@@ -1,7 +1,7 @@
 {
-  "timestamp": "2026-10-13T17:11:12.823Z",
+  "timestamp": "2026-07-27T13:00:52.391Z",
   "datasetSize": 1000000,
-  "iterations": 300,
+  "iterations": 500,
   "concurrencyLevels": [
     1,
     8,
@@ -10,564 +10,70 @@
   ],
   "cold": {
     "1": {
-      "avg": 31.39,
-      "p50": 17.89,
-      "p90": 57.3,
-      "p95": 96.04,
-      "p99": 243.87,
-      "throughput": 32,
-      "categories": {
-        "typo": {
-          "count": 75,
-          "p50": 20,
-          "p95": 133.3,
-          "p99": 407.3
-        },
-        "substring": {
-          "count": 75,
-          "p50": 30.1,
-          "p95": 111.5,
-          "p99": 201.1
-        },
-        "exact": {
-          "count": 75,
-          "p50": 8.1,
-          "p95": 87.3,
-          "p99": 194.2
-        },
-        "miss": {
-          "count": 75,
-          "p50": 16.9,
-          "p95": 32.3,
-          "p99": 37
-        }
-      },
-      "paths": {
-        "dictionary_fuzzy": {
-          "count": 67,
-          "p50": 20.9,
-          "p95": 166.4,
-          "p99": 434.6
-        },
-        "standard": {
-          "count": 67,
-          "p50": 31.9,
-          "p95": 119.4,
-          "p99": 205.6
-        },
-        "fts_relevance": {
-          "count": 87,
-          "p50": 6.7,
-          "p95": 54.4,
-          "p99": 192.5
-        },
-        "miss": {
-          "count": 75,
-          "p50": 16.9,
-          "p95": 32.3,
-          "p99": 37
-        },
-        "fts_recency": {
-          "count": 4,
-          "p50": 47.1,
-          "p95": 79.4,
-          "p99": 82.7
-        }
-      },
-      "matrix": {
-        "exact": {
-          "dictionary_fuzzy": 0,
-          "fts_recency": 4,
-          "fts_relevance": 71,
-          "miss": 0,
-          "standard": 0
-        },
-        "substring": {
-          "dictionary_fuzzy": 0,
-          "fts_recency": 0,
-          "fts_relevance": 8,
-          "miss": 0,
-          "standard": 67
-        },
-        "typo": {
-          "dictionary_fuzzy": 67,
-          "fts_recency": 0,
-          "fts_relevance": 8,
-          "miss": 0,
-          "standard": 0
-        },
-        "miss": {
-          "dictionary_fuzzy": 0,
-          "fts_recency": 0,
-          "fts_relevance": 0,
-          "miss": 75,
-          "standard": 0
-        }
-      },
-      "stages": {
-        "total": {
-          "count": 67,
-          "p50": 19.31,
-          "p95": 163.61,
-          "avg": 46.68
-        },
-        "fts_first": {
-          "count": 67,
-          "p50": 2.28,
-          "p95": 5.75,
-          "avg": 2.68
-        },
-        "dict_lookup": {
-          "count": 67,
-          "p50": 9.52,
-          "p95": 30.54,
-          "avg": 11.77
-        },
-        "ilike": {
-          "count": 67,
-          "p50": 12.24,
-          "p95": 34.56,
-          "avg": 14.87
-        },
-        "fts_corrected": {
-          "count": 67,
-          "p50": 5.16,
-          "p95": 124.19,
-          "avg": 30.01
-        }
-      },
-      "docker": "N/A"
+      "avg": 5.87,
+      "p50": 5,
+      "p90": 8.63,
+      "p95": 9.32,
+      "p99": 11.8,
+      "throughput": 170
     },
     "8": {
-      "avg": 31.82,
-      "p50": 28.26,
-      "p90": 55.28,
-      "p95": 66.68,
-      "p99": 107.83,
-      "throughput": 247,
-      "categories": {
-        "exact": {
-          "count": 75,
-          "p50": 12,
-          "p95": 32.6,
-          "p99": 41
-        },
-        "typo": {
-          "count": 75,
-          "p50": 35.6,
-          "p95": 82.8,
-          "p99": 109.4
-        },
-        "miss": {
-          "count": 75,
-          "p50": 28.3,
-          "p95": 53.4,
-          "p99": 61
-        },
-        "substring": {
-          "count": 75,
-          "p50": 34.8,
-          "p95": 81.7,
-          "p99": 133.1
-        }
-      },
-      "paths": {
-        "fts_relevance": {
-          "count": 87,
-          "p50": 10.8,
-          "p95": 28.5,
-          "p99": 39.6
-        },
-        "dictionary_fuzzy": {
-          "count": 67,
-          "p50": 36.7,
-          "p95": 87.1,
-          "p99": 109.9
-        },
-        "miss": {
-          "count": 75,
-          "p50": 28.3,
-          "p95": 53.4,
-          "p99": 61
-        },
-        "standard": {
-          "count": 67,
-          "p50": 37.3,
-          "p95": 83.4,
-          "p99": 134.3
-        },
-        "fts_recency": {
-          "count": 4,
-          "p50": 27.5,
-          "p95": 34.4,
-          "p99": 35.1
-        }
-      },
-      "matrix": {
-        "exact": {
-          "dictionary_fuzzy": 0,
-          "fts_recency": 4,
-          "fts_relevance": 71,
-          "miss": 0,
-          "standard": 0
-        },
-        "substring": {
-          "dictionary_fuzzy": 0,
-          "fts_recency": 0,
-          "fts_relevance": 8,
-          "miss": 0,
-          "standard": 67
-        },
-        "typo": {
-          "dictionary_fuzzy": 67,
-          "fts_recency": 0,
-          "fts_relevance": 8,
-          "miss": 0,
-          "standard": 0
-        },
-        "miss": {
-          "dictionary_fuzzy": 0,
-          "fts_recency": 0,
-          "fts_relevance": 0,
-          "miss": 75,
-          "standard": 0
-        }
-      },
-      "stages": {
-        "total": {
-          "count": 67,
-          "p50": 31.66,
-          "p95": 78.84,
-          "avg": 37.36
-        },
-        "fts_first": {
-          "count": 67,
-          "p50": 3.64,
-          "p95": 11.16,
-          "avg": 4.93
-        },
-        "dict_lookup": {
-          "count": 67,
-          "p50": 15.81,
-          "p95": 48.21,
-          "avg": 20.55
-        },
-        "ilike": {
-          "count": 67,
-          "p50": 8.03,
-          "p95": 28.62,
-          "avg": 11.1
-        },
-        "fts_corrected": {
-          "count": 67,
-          "p50": 8.83,
-          "p95": 28.21,
-          "avg": 11.44
-        }
-      },
-      "docker": "N/A"
+      "avg": 6.59,
+      "p50": 5.96,
+      "p90": 8.29,
+      "p95": 9.47,
+      "p99": 22.52,
+      "throughput": 1208
     },
     "32": {
-      "avg": 136.44,
-      "p50": 118.82,
-      "p90": 195.77,
-      "p95": 253.31,
-      "p99": 596.68,
-      "throughput": 230,
-      "categories": {
-        "exact": {
-          "count": 75,
-          "p50": 55.9,
-          "p95": 114.1,
-          "p99": 177.9
-        },
-        "substring": {
-          "count": 75,
-          "p50": 129.9,
-          "p95": 546.5,
-          "p99": 615.2
-        },
-        "typo": {
-          "count": 75,
-          "p50": 135,
-          "p95": 296.7,
-          "p99": 588.7
-        },
-        "miss": {
-          "count": 75,
-          "p50": 143.2,
-          "p95": 515.5,
-          "p99": 574.6
-        }
-      },
-      "paths": {
-        "fts_relevance": {
-          "count": 87,
-          "p50": 53.9,
-          "p95": 108.2,
-          "p99": 177.8
-        },
-        "miss": {
-          "count": 75,
-          "p50": 143.2,
-          "p95": 515.5,
-          "p99": 574.6
-        },
-        "standard": {
-          "count": 67,
-          "p50": 142.4,
-          "p95": 547.8,
-          "p99": 615.9
-        },
-        "dictionary_fuzzy": {
-          "count": 67,
-          "p50": 137.2,
-          "p95": 403.1,
-          "p99": 592
-        },
-        "fts_recency": {
-          "count": 4,
-          "p50": 110.1,
-          "p95": 119.1,
-          "p99": 120.2
-        }
-      },
-      "matrix": {
-        "exact": {
-          "dictionary_fuzzy": 0,
-          "fts_recency": 4,
-          "fts_relevance": 71,
-          "miss": 0,
-          "standard": 0
-        },
-        "substring": {
-          "dictionary_fuzzy": 0,
-          "fts_recency": 0,
-          "fts_relevance": 8,
-          "miss": 0,
-          "standard": 67
-        },
-        "typo": {
-          "dictionary_fuzzy": 67,
-          "fts_recency": 0,
-          "fts_relevance": 8,
-          "miss": 0,
-          "standard": 0
-        },
-        "miss": {
-          "dictionary_fuzzy": 0,
-          "fts_recency": 0,
-          "fts_relevance": 0,
-          "miss": 75,
-          "standard": 0
-        }
-      },
-      "stages": {
-        "total": {
-          "count": 67,
-          "p50": 112.9,
-          "p95": 371.04,
-          "avg": 134.17
-        },
-        "fts_first": {
-          "count": 67,
-          "p50": 21.95,
-          "p95": 45.43,
-          "avg": 25.14
-        },
-        "dict_lookup": {
-          "count": 67,
-          "p50": 51.09,
-          "p95": 314.94,
-          "avg": 71.23
-        },
-        "ilike": {
-          "count": 67,
-          "p50": 26.85,
-          "p95": 82.51,
-          "avg": 32.09
-        },
-        "fts_corrected": {
-          "count": 67,
-          "p50": 30.1,
-          "p95": 83.87,
-          "avg": 37.31
-        }
-      },
-      "docker": "N/A"
+      "avg": 564.74,
+      "p50": 552.83,
+      "p90": 880.7,
+      "p95": 1099.51,
+      "p99": 1322.58,
+      "throughput": 55
     },
     "64": {
-      "avg": 353.68,
-      "p50": 305.75,
-      "p90": 581,
-      "p95": 1119.03,
-      "p99": 1227.01,
-      "throughput": 170,
-      "categories": {
-        "exact": {
-          "count": 75,
-          "p50": 133.8,
-          "p95": 278.5,
-          "p99": 384.6
-        },
-        "typo": {
-          "count": 75,
-          "p50": 370.4,
-          "p95": 639.6,
-          "p99": 1162.1
-        },
-        "substring": {
-          "count": 75,
-          "p50": 380.9,
-          "p95": 850,
-          "p99": 1335.3
-        },
-        "miss": {
-          "count": 75,
-          "p50": 346.5,
-          "p95": 1215.7,
-          "p99": 1303.4
-        }
-      },
-      "paths": {
-        "fts_relevance": {
-          "count": 87,
-          "p50": 137,
-          "p95": 250,
-          "p99": 327
-        },
-        "dictionary_fuzzy": {
-          "count": 67,
-          "p50": 396.7,
-          "p95": 640.4,
-          "p99": 1162.6
-        },
-        "miss": {
-          "count": 71,
-          "p50": 373.1,
-          "p95": 1216.2,
-          "p99": 1316.4
-        },
-        "fuzzy_skipped": {
-          "count": 4,
-          "p50": 223.3,
-          "p95": 224.5,
-          "p99": 224.6
-        },
-        "standard": {
-          "count": 67,
-          "p50": 391.4,
-          "p95": 1063.5,
-          "p99": 1335.4
-        },
-        "fts_recency": {
-          "count": 4,
-          "p50": 250.6,
-          "p95": 423.8,
-          "p99": 431.8
-        }
-      },
-      "matrix": {
-        "exact": {
-          "dictionary_fuzzy": 0,
-          "fts_recency": 4,
-          "fts_relevance": 71,
-          "fuzzy_skipped": 0,
-          "miss": 0,
-          "standard": 0
-        },
-        "substring": {
-          "dictionary_fuzzy": 0,
-          "fts_recency": 0,
-          "fts_relevance": 8,
-          "fuzzy_skipped": 0,
-          "miss": 0,
-          "standard": 67
-        },
-        "typo": {
-          "dictionary_fuzzy": 67,
-          "fts_recency": 0,
-          "fts_relevance": 8,
-          "fuzzy_skipped": 0,
-          "miss": 0,
-          "standard": 0
-        },
-        "miss": {
-          "dictionary_fuzzy": 0,
-          "fts_recency": 0,
-          "fts_relevance": 0,
-          "fuzzy_skipped": 4,
-          "miss": 71,
-          "standard": 0
-        }
-      },
-      "stages": {
-        "total": {
-          "count": 67,
-          "p50": 298.05,
-          "p95": 557.77,
-          "avg": 346.69
-        },
-        "fts_first": {
-          "count": 67,
-          "p50": 73.47,
-          "p95": 178.75,
-          "avg": 83.52
-        },
-        "dict_lookup": {
-          "count": 67,
-          "p50": 114.04,
-          "p95": 355.64,
-          "avg": 165.34
-        },
-        "ilike": {
-          "count": 67,
-          "p50": 79.41,
-          "p95": 186.75,
-          "avg": 88.69
-        },
-        "fts_corrected": {
-          "count": 67,
-          "p50": 86.84,
-          "p95": 188.29,
-          "avg": 97.07
-        }
-      },
-      "docker": "N/A"
+      "avg": 814.92,
+      "p50": 820.63,
+      "p90": 1952.2,
+      "p95": 2422.75,
+      "p99": 2677.28,
+      "throughput": 71
     }
   },
   "hot": {
     "1": {
-      "avg": 3.579,
-      "p50": 0.143,
-      "p90": 13.284,
-      "p95": 14.321,
-      "p99": 20.82,
-      "throughput": 279
+      "avg": 0.057,
+      "p50": 0.038,
+      "p90": 0.108,
+      "p95": 0.126,
+      "p99": 0.188,
+      "throughput": 17377
     },
     "8": {
-      "avg": 8.354,
-      "p50": 0.173,
-      "p90": 29.985,
-      "p95": 38.06,
-      "p99": 57.221,
-      "throughput": 932
+      "avg": 0.344,
+      "p50": 0.311,
+      "p90": 0.48,
+      "p95": 0.552,
+      "p99": 0.867,
+      "throughput": 22649
     },
     "32": {
-      "avg": 80.704,
-      "p50": 0.864,
-      "p90": 235.917,
-      "p95": 336.793,
-      "p99": 798.165,
-      "throughput": 363
+      "avg": 1.958,
+      "p50": 1.835,
+      "p90": 3.146,
+      "p95": 3.382,
+      "p99": 4.234,
+      "throughput": 15257
     },
     "64": {
-      "avg": 161.655,
-      "p50": 12.954,
-      "p90": 726.911,
-      "p95": 764.218,
-      "p99": 786.544,
-      "throughput": 357
+      "avg": 2.935,
+      "p50": 2.886,
+      "p90": 3.813,
+      "p95": 4.159,
+      "p99": 4.288,
+      "throughput": 19993
     }
   }
 }

@@ -840,11 +840,11 @@ describe('TrigramSearchEngine — path metadata & warmup (#Turn6 & #Turn10)', ()
                     }
                     return Promise.resolve([]);
                 }
-                // Dictionary correction batch query
-                if (sql.includes('unnest($1::text[]) WITH ORDINALITY')) {
+                // Fast B-Tree dictionary correction lookup
+                if (sql.includes('WHERE word = ANY($1::text[])')) {
                     return Promise.resolve([
-                        { ord: 1, tok: 'psotgresql', exact_word: null, candidates: [{ word: 'postgresql', ndoc: 10, sim: 0.8 }] },
-                        { ord: 2, tok: 'saerch', exact_word: null, candidates: [{ word: 'search', ndoc: 10, sim: 0.8 }] },
+                        { word: 'postgresql', ndoc: 10 },
+                        { word: 'search', ndoc: 10 },
                     ]);
                 }
                 return Promise.resolve([]);
@@ -866,22 +866,20 @@ describe('TrigramSearchEngine — path metadata & warmup (#Turn6 & #Turn10)', ()
             expect(res.data.length).toBe(1);
             expect(res.metadata?.path).toBe('dictionary_fuzzy');
             expect(res.metadata?.correctedFrom).toBe('psotgresql saerch');
-            // Check that dictionary query was called with tokens array and minNdoc, threshold 0.2 for short tokens <= 6 chars
+            // Check that dictionary query was called with tokens and edit-1 variants array
             expect(query).toHaveBeenCalledWith(
-                expect.stringContaining('unnest($1::text[]) WITH ORDINALITY'),
-                [['psotgresql', 'saerch'], 2, expect.any(String)],
-                expect.objectContaining({
-                    settings: { 'pg_trgm.similarity_threshold': '0.2' },
-                }),
+                expect.stringContaining('WHERE word = ANY($1::text[]) AND ndoc >= $2'),
+                [expect.arrayContaining(['psotgresql', 'saerch', 'postgresql', 'search']), 2],
+                expect.any(Object),
             );
         });
 
         it('does not alter tokens that exist as exact match in dictionary', async () => {
             const query = jest.fn().mockImplementation((sql: string, params: unknown[]) => {
-                if (sql.includes('unnest($1::text[]) WITH ORDINALITY')) {
+                if (sql.includes('WHERE word = ANY($1::text[])')) {
                     return Promise.resolve([
-                        { ord: 1, tok: 'valid', exact_word: 'valid', candidates: null },
-                        { ord: 2, tok: 'typoo', exact_word: null, candidates: [{ word: 'typo', ndoc: 10, sim: 0.8 }] },
+                        { word: 'valid', ndoc: 50 },
+                        { word: 'typo', ndoc: 10 },
                     ]);
                 }
                 if (sql.includes('to_tsvector') && params && params[0] === 'valid typo') {
@@ -901,6 +899,58 @@ describe('TrigramSearchEngine — path metadata & warmup (#Turn6 & #Turn10)', ()
             expect(res.data.length).toBe(1);
             expect(res.metadata?.path).toBe('dictionary_fuzzy');
             expect(res.metadata?.correctedFrom).toBe('valid typoo');
+        });
+
+        it('runs fts_corrected in parallel with ILIKE and aborts fts_corrected if ILIKE finds substring match (#Turn15)', async () => {
+            let ftsCorrectedReceivedSignal: AbortSignal | undefined;
+
+            const query = jest.fn().mockImplementation((sql: string, params: unknown[], opts?: { signal?: AbortSignal }) => {
+                // Initial FTS: empty
+                if (sql.includes('to_tsvector') && params && params[0] === 'useds') {
+                    return Promise.resolve([]);
+                }
+                // Dictionary: suggests 'used' for 'useds' (edit-1 deletion of 's')
+                if (sql.includes('WHERE word = ANY($1::text[])')) {
+                    return Promise.resolve([{ word: 'used', ndoc: 100 }]);
+                }
+                // ILIKE (standard): finds substring match!
+                if (sql.includes('ILIKE')) {
+                    return Promise.resolve([{ id: 42, title: 'Item with useds substring' }]);
+                }
+                // Parallel fts_corrected on 'used': track if abort signal was received
+                if (sql.includes('to_tsvector') && params && params[0] === 'used') {
+                    ftsCorrectedReceivedSignal = opts?.signal;
+                    return new Promise((resolve, reject) => {
+                        const timer = setTimeout(() => resolve([{ id: 99, title: 'FTS corrected item' }]), 50);
+                        opts?.signal?.addEventListener('abort', () => {
+                            clearTimeout(timer);
+                            const err = new Error('AbortError');
+                            err.name = 'AbortError';
+                            reject(err);
+                        });
+                    });
+                }
+                return Promise.resolve([]);
+            });
+
+            const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+            const engine = new TrigramSearchEngine(adapter, {
+                ...BASE_CONFIG,
+                tier: SearchTier.STANDARD,
+                dictionary: { table: 'words_dictionary' },
+            });
+
+            const res = await engine.search({ query: 'useds' });
+
+            // Must return standard substring match, NOT dictionary correction
+            expect(res.data.length).toBe(1);
+            expect(res.data[0]).toEqual({ id: 42, title: 'Item with useds substring' });
+            expect(res.metadata?.path).toBe('standard');
+            expect(res.metadata?.correctedFrom).toBeUndefined();
+
+            // fts_corrected must have received an abort signal that was aborted when ILIKE resolved
+            expect(ftsCorrectedReceivedSignal).toBeDefined();
+            expect(ftsCorrectedReceivedSignal?.aborted).toBe(true);
         });
     });
 });

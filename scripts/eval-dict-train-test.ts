@@ -118,29 +118,32 @@ async function run() {
             }
         };
 
-        // Fetch candidates: UNION of GIN top-30 and B-Tree edit-1 variants
+        // Fetch candidates: B-Tree edit-1 first (~0.2ms), fallback to GIN top-30 only if empty
         const fetchTop30 = async (typo: string): Promise<Candidate[]> => {
+            const edits = QueryProcessor.generateEdit1Variants(typo);
+            const btreeRes = await client.query(
+                `SELECT word, ndoc, similarity(word, $1) as sim FROM hadiths_words WHERE word = ANY($2::text[]) AND ndoc >= 2`,
+                [typo, edits]
+            );
+            if (btreeRes.rows.length > 0) {
+                return btreeRes.rows.map(r => ({
+                    word: r.word,
+                    ndoc: Number(r.ndoc),
+                    sim: Number(r.sim),
+                }));
+            }
+
             const threshold = typo.length <= 6 ? 0.2 : 0.3;
             await setThreshold(threshold);
-            const edits = QueryProcessor.generateEdit1Variants(typo);
-            const sql = `
-                (
-                    SELECT word, ndoc, similarity(word, $1) as sim
-                    FROM hadiths_words
-                    WHERE word % $1
-                      AND abs(length(word) - length($1)) <= 2
-                    ORDER BY similarity(word, $1) DESC
-                    LIMIT 30
-                )
-                UNION
-                (
-                    SELECT word, ndoc, similarity(word, $1) as sim
-                    FROM hadiths_words
-                    WHERE word = ANY($2::text[]) AND ndoc >= 2
-                );
-            `;
-            const res = await client.query(sql, [typo, edits]);
-            return res.rows.map(r => ({
+            const ginRes = await client.query(`
+                SELECT word, ndoc, similarity(word, $1) as sim
+                FROM hadiths_words
+                WHERE word % $1
+                  AND abs(length(word) - length($1)) <= 2
+                ORDER BY similarity(word, $1) DESC
+                LIMIT 30;
+            `, [typo]);
+            return ginRes.rows.map(r => ({
                 word: r.word,
                 ndoc: Number(r.ndoc),
                 sim: Number(r.sim),
