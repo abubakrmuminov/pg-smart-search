@@ -1,0 +1,748 @@
+{
+  "timestamp": "2026-10-14T17:12:55.434Z",
+  "datasetSize": 1000000,
+  "iterations": 300,
+  "concurrencyLevels": [
+    1,
+    8,
+    32,
+    64
+  ],
+  "poolMax": 80,
+  "cold": {
+    "1": {
+      "avg": 25.45,
+      "p50": 19.93,
+      "p90": 44.68,
+      "p95": 61.76,
+      "p99": 169.83,
+      "throughput": 39,
+      "categories": {
+        "typo": {
+          "count": 75,
+          "p50": 21.9,
+          "p95": 89.8,
+          "p99": 157.1,
+          "rps": 9.8
+        },
+        "miss": {
+          "count": 75,
+          "p50": 19.6,
+          "p95": 25.3,
+          "p99": 30,
+          "rps": 9.8
+        },
+        "substring": {
+          "count": 75,
+          "p50": 28.5,
+          "p95": 73,
+          "p99": 119.9,
+          "rps": 9.8
+        },
+        "exact": {
+          "count": 75,
+          "p50": 7.9,
+          "p95": 53.4,
+          "p99": 186,
+          "rps": 9.8
+        }
+      },
+      "paths": {
+        "dictionary_fuzzy": {
+          "count": 72,
+          "p50": 22,
+          "p95": 90.7,
+          "p99": 161.1,
+          "rps": 9.4
+        },
+        "miss": {
+          "count": 75,
+          "p50": 19.6,
+          "p95": 25.3,
+          "p99": 30,
+          "rps": 9.8
+        },
+        "standard": {
+          "count": 63,
+          "p50": 30.2,
+          "p95": 70.7,
+          "p99": 133,
+          "rps": 8.2
+        },
+        "fts_relevance": {
+          "count": 83,
+          "p50": 6.1,
+          "p95": 36.2,
+          "p99": 180.9,
+          "rps": 10.9
+        },
+        "fts_recency": {
+          "count": 7,
+          "p50": 22.5,
+          "p95": 76.8,
+          "p99": 82,
+          "rps": 0.9
+        }
+      },
+      "matrix": {
+        "exact": {
+          "dictionary_fuzzy": 0,
+          "fts_recency": 5,
+          "fts_relevance": 70,
+          "miss": 0,
+          "standard": 0
+        },
+        "substring": {
+          "dictionary_fuzzy": 0,
+          "fts_recency": 1,
+          "fts_relevance": 11,
+          "miss": 0,
+          "standard": 63
+        },
+        "typo": {
+          "dictionary_fuzzy": 72,
+          "fts_recency": 1,
+          "fts_relevance": 2,
+          "miss": 0,
+          "standard": 0
+        },
+        "miss": {
+          "dictionary_fuzzy": 0,
+          "fts_recency": 0,
+          "fts_relevance": 0,
+          "miss": 75,
+          "standard": 0
+        }
+      },
+      "stages": {
+        "total": {
+          "count": 72,
+          "p50": 20.03,
+          "p95": 88.96,
+          "avg": 30.47
+        },
+        "fts_first": {
+          "count": 72,
+          "p50": 2.41,
+          "p95": 3.24,
+          "avg": 2.54
+        },
+        "dict_lookup": {
+          "count": 72,
+          "p50": 6.17,
+          "p95": 8.51,
+          "avg": 6.34
+        },
+        "ilike": {
+          "count": 72,
+          "p50": 9.01,
+          "p95": 27.13,
+          "avg": 11.71
+        },
+        "fts_corrected": {
+          "count": 72,
+          "p50": 5.13,
+          "p95": 80.71,
+          "avg": 16.61
+        }
+      },
+      "docker": "N/A"
+    },
+    "8": {
+      "avg": 28.52,
+      "p50": 26.25,
+      "p90": 45.68,
+      "p95": 54.87,
+      "p99": 83.33,
+      "throughput": 278,
+      "categories": {
+        "substring": {
+          "count": 75,
+          "p50": 31.6,
+          "p95": 69.9,
+          "p99": 145.1,
+          "rps": 69.5
+        },
+        "miss": {
+          "count": 75,
+          "p50": 29.5,
+          "p95": 50.8,
+          "p99": 70.7,
+          "rps": 69.5
+        },
+        "typo": {
+          "count": 75,
+          "p50": 24.4,
+          "p95": 61.7,
+          "p99": 103.6,
+          "rps": 69.5
+        },
+        "exact": {
+          "count": 75,
+          "p50": 11.5,
+          "p95": 45,
+          "p99": 50.7,
+          "rps": 69.5
+        }
+      },
+      "paths": {
+        "fts_relevance": {
+          "count": 83,
+          "p50": 10.5,
+          "p95": 34.3,
+          "p99": 50.3,
+          "rps": 76.9
+        },
+        "miss": {
+          "count": 75,
+          "p50": 29.5,
+          "p95": 50.8,
+          "p99": 70.7,
+          "rps": 69.5
+        },
+        "dictionary_fuzzy": {
+          "count": 72,
+          "p50": 24.7,
+          "p95": 62.3,
+          "p99": 105,
+          "rps": 66.7
+        },
+        "standard": {
+          "count": 63,
+          "p50": 33.9,
+          "p95": 72.4,
+          "p99": 173.6,
+          "rps": 58.4
+        },
+        "fts_recency": {
+          "count": 7,
+          "p50": 27.2,
+          "p95": 48,
+          "p99": 48.9,
+          "rps": 6.5
+        }
+      },
+      "matrix": {
+        "exact": {
+          "dictionary_fuzzy": 0,
+          "fts_recency": 5,
+          "fts_relevance": 70,
+          "miss": 0,
+          "standard": 0
+        },
+        "substring": {
+          "dictionary_fuzzy": 0,
+          "fts_recency": 1,
+          "fts_relevance": 11,
+          "miss": 0,
+          "standard": 63
+        },
+        "typo": {
+          "dictionary_fuzzy": 72,
+          "fts_recency": 1,
+          "fts_relevance": 2,
+          "miss": 0,
+          "standard": 0
+        },
+        "miss": {
+          "dictionary_fuzzy": 0,
+          "fts_recency": 0,
+          "fts_relevance": 0,
+          "miss": 75,
+          "standard": 0
+        }
+      },
+      "stages": {
+        "total": {
+          "count": 72,
+          "p50": 20.81,
+          "p95": 55.92,
+          "avg": 26.68
+        },
+        "fts_first": {
+          "count": 72,
+          "p50": 3,
+          "p95": 6.29,
+          "avg": 3.57
+        },
+        "dict_lookup": {
+          "count": 72,
+          "p50": 8.01,
+          "p95": 11.29,
+          "avg": 8.48
+        },
+        "ilike": {
+          "count": 72,
+          "p50": 6.8,
+          "p95": 14.48,
+          "avg": 7.63
+        },
+        "fts_corrected": {
+          "count": 72,
+          "p50": 7.42,
+          "p95": 44.16,
+          "avg": 13.64
+        }
+      },
+      "docker": "N/A"
+    },
+    "32": {
+      "avg": 121.4,
+      "p50": 111.44,
+      "p90": 181.43,
+      "p95": 221.42,
+      "p99": 429.59,
+      "throughput": 257,
+      "categories": {
+        "exact": {
+          "count": 75,
+          "p50": 55.9,
+          "p95": 111.2,
+          "p99": 120.3,
+          "rps": 64.2
+        },
+        "substring": {
+          "count": 75,
+          "p50": 125.9,
+          "p95": 202.3,
+          "p99": 409.8,
+          "rps": 64.2
+        },
+        "typo": {
+          "count": 75,
+          "p50": 109.3,
+          "p95": 416.4,
+          "p99": 452.9,
+          "rps": 64.2
+        },
+        "miss": {
+          "count": 75,
+          "p50": 148.4,
+          "p95": 216.7,
+          "p99": 241.5,
+          "rps": 64.2
+        }
+      },
+      "paths": {
+        "fts_relevance": {
+          "count": 83,
+          "p50": 53.1,
+          "p95": 110.8,
+          "p99": 118.6,
+          "rps": 71.1
+        },
+        "standard": {
+          "count": 63,
+          "p50": 136.4,
+          "p95": 218.4,
+          "p99": 409.8,
+          "rps": 54
+        },
+        "dictionary_fuzzy": {
+          "count": 72,
+          "p50": 110.4,
+          "p95": 419.2,
+          "p99": 453.5,
+          "rps": 61.7
+        },
+        "miss": {
+          "count": 75,
+          "p50": 148.4,
+          "p95": 216.7,
+          "p99": 241.5,
+          "rps": 64.2
+        },
+        "fts_recency": {
+          "count": 7,
+          "p50": 77.2,
+          "p95": 104.7,
+          "p99": 105.4,
+          "rps": 6
+        }
+      },
+      "matrix": {
+        "exact": {
+          "dictionary_fuzzy": 0,
+          "fts_recency": 5,
+          "fts_relevance": 70,
+          "miss": 0,
+          "standard": 0
+        },
+        "substring": {
+          "dictionary_fuzzy": 0,
+          "fts_recency": 1,
+          "fts_relevance": 11,
+          "miss": 0,
+          "standard": 63
+        },
+        "typo": {
+          "dictionary_fuzzy": 72,
+          "fts_recency": 1,
+          "fts_relevance": 2,
+          "miss": 0,
+          "standard": 0
+        },
+        "miss": {
+          "dictionary_fuzzy": 0,
+          "fts_recency": 0,
+          "fts_relevance": 0,
+          "miss": 75,
+          "standard": 0
+        }
+      },
+      "stages": {
+        "total": {
+          "count": 72,
+          "p50": 86,
+          "p95": 376.59,
+          "avg": 121
+        },
+        "fts_first": {
+          "count": 72,
+          "p50": 23.32,
+          "p95": 49.92,
+          "avg": 24.09
+        },
+        "dict_lookup": {
+          "count": 72,
+          "p50": 25.29,
+          "p95": 46.82,
+          "avg": 27.48
+        },
+        "ilike": {
+          "count": 72,
+          "p50": 22.71,
+          "p95": 48.05,
+          "avg": 26.53
+        },
+        "fts_corrected": {
+          "count": 72,
+          "p50": 31.84,
+          "p95": 330.72,
+          "avg": 67.7
+        }
+      },
+      "docker": "N/A"
+    },
+    "64": {
+      "avg": 245.44,
+      "p50": 231.52,
+      "p90": 371.33,
+      "p95": 659.2,
+      "p99": 771.32,
+      "throughput": 241,
+      "categories": {
+        "substring": {
+          "count": 75,
+          "p50": 251.4,
+          "p95": 767.4,
+          "p99": 781.4,
+          "rps": 60.1
+        },
+        "exact": {
+          "count": 75,
+          "p50": 95.7,
+          "p95": 197.5,
+          "p99": 240.5,
+          "rps": 60.1
+        },
+        "typo": {
+          "count": 75,
+          "p50": 237.7,
+          "p95": 765.6,
+          "p99": 814.7,
+          "rps": 60.1
+        },
+        "miss": {
+          "count": 75,
+          "p50": 299.9,
+          "p95": 421.2,
+          "p99": 451.7,
+          "rps": 60.1
+        }
+      },
+      "paths": {
+        "fts_relevance": {
+          "count": 83,
+          "p50": 92.7,
+          "p95": 197.3,
+          "p99": 240.4,
+          "rps": 66.6
+        },
+        "fts_recency": {
+          "count": 7,
+          "p50": 143.5,
+          "p95": 188.9,
+          "p99": 193.9,
+          "rps": 5.6
+        },
+        "dictionary_fuzzy": {
+          "count": 72,
+          "p50": 238.3,
+          "p95": 766.1,
+          "p99": 814.8,
+          "rps": 57.7
+        },
+        "standard": {
+          "count": 63,
+          "p50": 262.6,
+          "p95": 768.1,
+          "p99": 786.3,
+          "rps": 50.5
+        },
+        "miss": {
+          "count": 75,
+          "p50": 299.9,
+          "p95": 421.2,
+          "p99": 451.7,
+          "rps": 60.1
+        }
+      },
+      "matrix": {
+        "exact": {
+          "dictionary_fuzzy": 0,
+          "fts_recency": 5,
+          "fts_relevance": 70,
+          "miss": 0,
+          "standard": 0
+        },
+        "substring": {
+          "dictionary_fuzzy": 0,
+          "fts_recency": 1,
+          "fts_relevance": 11,
+          "miss": 0,
+          "standard": 63
+        },
+        "typo": {
+          "dictionary_fuzzy": 72,
+          "fts_recency": 1,
+          "fts_relevance": 2,
+          "miss": 0,
+          "standard": 0
+        },
+        "miss": {
+          "dictionary_fuzzy": 0,
+          "fts_recency": 0,
+          "fts_relevance": 0,
+          "miss": 75,
+          "standard": 0
+        }
+      },
+      "stages": {
+        "total": {
+          "count": 72,
+          "p50": 175.82,
+          "p95": 724.83,
+          "avg": 247.75
+        },
+        "fts_first": {
+          "count": 72,
+          "p50": 47.03,
+          "p95": 83.55,
+          "avg": 48.61
+        },
+        "dict_lookup": {
+          "count": 72,
+          "p50": 51.42,
+          "p95": 99.56,
+          "avg": 57.99
+        },
+        "ilike": {
+          "count": 72,
+          "p50": 48,
+          "p95": 93.38,
+          "avg": 53.62
+        },
+        "fts_corrected": {
+          "count": 72,
+          "p50": 62.58,
+          "p95": 607.83,
+          "avg": 136.37
+        }
+      },
+      "docker": "N/A"
+    }
+  },
+  "hot": {
+    "1": {
+      "avg": 3.884,
+      "p50": 0.131,
+      "p90": 15.032,
+      "p95": 16.39,
+      "p99": 17.827,
+      "throughput": 257,
+      "paths": {
+        "dictionary_fuzzy": {
+          "count": 72,
+          "p50": 0.1,
+          "p95": 0.2,
+          "p99": 0.3,
+          "rps": 61.7
+        },
+        "miss": {
+          "count": 75,
+          "p50": 14.7,
+          "p95": 17.8,
+          "p99": 20.1,
+          "rps": 64.3
+        },
+        "standard": {
+          "count": 63,
+          "p50": 0.1,
+          "p95": 0.2,
+          "p99": 0.3,
+          "rps": 54
+        },
+        "fts_relevance": {
+          "count": 83,
+          "p50": 0.1,
+          "p95": 0.3,
+          "p99": 0.4,
+          "rps": 71.2
+        },
+        "fts_recency": {
+          "count": 7,
+          "p50": 0.1,
+          "p95": 0.2,
+          "p99": 0.2,
+          "rps": 6
+        }
+      }
+    },
+    "8": {
+      "avg": 7.514,
+      "p50": 0.144,
+      "p90": 29.978,
+      "p95": 33.694,
+      "p99": 41.634,
+      "throughput": 1036,
+      "paths": {
+        "dictionary_fuzzy": {
+          "count": 72,
+          "p50": 0.1,
+          "p95": 0.4,
+          "p99": 0.6,
+          "rps": 248.5
+        },
+        "standard": {
+          "count": 63,
+          "p50": 0.1,
+          "p95": 0.4,
+          "p99": 0.6,
+          "rps": 217.5
+        },
+        "fts_relevance": {
+          "count": 83,
+          "p50": 0.1,
+          "p95": 0.4,
+          "p99": 0.5,
+          "rps": 286.5
+        },
+        "miss": {
+          "count": 75,
+          "p50": 29.2,
+          "p95": 41.1,
+          "p99": 44.5,
+          "rps": 258.9
+        },
+        "fts_recency": {
+          "count": 7,
+          "p50": 0.1,
+          "p95": 0.2,
+          "p99": 0.2,
+          "rps": 24.2
+        }
+      }
+    },
+    "32": {
+      "avg": 43.663,
+      "p50": 0.923,
+      "p90": 173.079,
+      "p95": 206.76,
+      "p99": 273.816,
+      "throughput": 693,
+      "paths": {
+        "dictionary_fuzzy": {
+          "count": 72,
+          "p50": 0.2,
+          "p95": 9.6,
+          "p99": 10.2,
+          "rps": 166.4
+        },
+        "standard": {
+          "count": 63,
+          "p50": 0.2,
+          "p95": 9.4,
+          "p99": 10.4,
+          "rps": 145.6
+        },
+        "fts_relevance": {
+          "count": 83,
+          "p50": 0.3,
+          "p95": 10,
+          "p99": 10.4,
+          "rps": 191.8
+        },
+        "fts_recency": {
+          "count": 7,
+          "p50": 0.2,
+          "p95": 2.1,
+          "p99": 2.8,
+          "rps": 16.2
+        },
+        "miss": {
+          "count": 75,
+          "p50": 166.7,
+          "p95": 273,
+          "p99": 322.9,
+          "rps": 173.3
+        }
+      }
+    },
+    "64": {
+      "avg": 66.525,
+      "p50": 2.325,
+      "p90": 280.904,
+      "p95": 302.818,
+      "p99": 332.95,
+      "throughput": 816,
+      "paths": {
+        "dictionary_fuzzy": {
+          "count": 72,
+          "p50": 1.1,
+          "p95": 7.1,
+          "p99": 7.6,
+          "rps": 195.8
+        },
+        "standard": {
+          "count": 63,
+          "p50": 1.5,
+          "p95": 7,
+          "p99": 7.5,
+          "rps": 171.3
+        },
+        "fts_relevance": {
+          "count": 83,
+          "p50": 2.1,
+          "p95": 7.2,
+          "p99": 7.5,
+          "rps": 225.7
+        },
+        "fts_recency": {
+          "count": 7,
+          "p50": 0.2,
+          "p95": 3.2,
+          "p99": 3.6,
+          "rps": 19
+        },
+        "miss": {
+          "count": 75,
+          "p50": 280.3,
+          "p95": 325.8,
+          "p99": 339,
+          "rps": 203.9
+        }
+      }
+    }
+  }
+}

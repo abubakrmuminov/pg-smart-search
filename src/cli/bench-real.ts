@@ -10,6 +10,7 @@ import { TrigramSearchEngine } from '../engines/trigram-engine';
 import { MemoryCacheProvider } from '../providers/cache-provider';
 import { PgAdapter } from '../adapters/pg-adapter';
 import { SqlSanitizer } from '../core/sql-sanitizer';
+import { Client } from 'pg';
 
 interface Row { id: number; text: string; source: string; }
 
@@ -153,23 +154,28 @@ function getDockerStats(): string {
     }
 }
 
-function reportBreakdown(samples: Sample[], key: 'category' | 'path'): Record<string, { count: number; p50: number; p95: number; p99: number }> {
+function reportBreakdown(
+    samples: Sample[],
+    key: 'category' | 'path',
+    elapsedMs?: number,
+): Record<string, { count: number; p50: number; p95: number; p99: number; rps: number }> {
     const groups = new Map<string, number[]>();
     for (const s of samples) {
         const k = s[key];
         if (!groups.has(k)) groups.set(k, []);
         groups.get(k)!.push(s.ms);
     }
-    const result: Record<string, { count: number; p50: number; p95: number; p99: number }> = {};
+    const result: Record<string, { count: number; p50: number; p95: number; p99: number; rps: number }> = {};
     for (const [k, arr] of groups) {
         arr.sort((a, b) => a - b);
         const p50 = parseFloat(getPercentile(arr, 50).toFixed(1));
         const p95 = parseFloat(getPercentile(arr, 95).toFixed(1));
         const p99 = parseFloat(getPercentile(arr, 99).toFixed(1));
-        result[k] = { count: arr.length, p50, p95, p99 };
+        const rps = elapsedMs ? parseFloat(((arr.length / (elapsedMs / 1000))).toFixed(1)) : 0;
+        result[k] = { count: arr.length, p50, p95, p99, rps };
         console.log(
             pc.dim(
-                `     ${k.padEnd(18)} count=${String(arr.length).padStart(4)}  p50=${p50.toFixed(1)}ms  p95=${p95.toFixed(1)}ms  p99=${p99.toFixed(1)}ms`,
+                `     ${k.padEnd(18)} count=${String(arr.length).padStart(4)}  p50=${p50.toFixed(1)}ms  p95=${p95.toFixed(1)}ms  p99=${p99.toFixed(1)}ms  rps=${rps.toFixed(1)}`,
             ),
         );
     }
@@ -276,6 +282,37 @@ const DB_CONFIG = {
     database: process.env.PG_DATABASE || 'bench',
 };
 
+async function startStatActivityMonitor(concurrency: number, logPath: string) {
+    const monitorClient = new Client(DB_CONFIG);
+    await monitorClient.connect().catch(() => {});
+    let stopped = false;
+    const interval = setInterval(async () => {
+        if (stopped) return;
+        try {
+            const res = await monitorClient.query(`
+                SELECT 
+                    COALESCE(state, 'none') as state,
+                    COALESCE(wait_event_type, 'CPU/Active') as wait_event_type,
+                    COALESCE(wait_event, 'running') as wait_event,
+                    count(*)::int as count
+                FROM pg_stat_activity 
+                WHERE datname = 'bench' AND pid <> pg_backend_pid()
+                GROUP BY state, wait_event_type, wait_event
+                ORDER BY count DESC
+            `);
+            const timestamp = new Date().toISOString();
+            const summary = res.rows.map((r: any) => `${r.state}:${r.wait_event_type}/${r.wait_event}(${r.count})`).join(', ');
+            await fs.appendFile(logPath, `[${timestamp}] [C=${concurrency}] ${summary}\n`);
+        } catch {}
+    }, 200);
+
+    return async () => {
+        stopped = true;
+        clearInterval(interval);
+        await monitorClient.end().catch(() => {});
+    };
+}
+
 async function measureColdStart(queries: BenchQuery[], withWarmup: boolean) {
     const adapter = new PgAdapter({ ...DB_CONFIG, max: 20 });
     const engine = new TrigramSearchEngine(adapter, {
@@ -348,17 +385,22 @@ async function runRealBench() {
         const concurrencyLevels = [1, 8, 32, 64];
         const iterations = 300; // 300 measurements per point
 
+        const statLogPath = path.resolve(__dirname, '../../bench/raw/pg_stat_activity.log');
+        await fs.writeFile(statLogPath, `=== pg_stat_activity Sampling (200ms) ===\nStarted: ${new Date().toISOString()}\n\n`);
+
         const reportData: any = {
             timestamp: new Date().toISOString(),
             datasetSize: rowCount,
             iterations,
             concurrencyLevels,
+            poolMax: 80,
             cold: {},
             hot: {},
         };
 
         for (const concurrency of concurrencyLevels) {
-            console.log(`\n${pc.bold(pc.white(`🧪 TESTING CONCURRENCY LEVEL: ${concurrency} parallel worker(s)`))}`);
+            console.log(`\n${pc.bold(pc.white(`[${new Date().toISOString()}] 🧪 TESTING CONCURRENCY LEVEL: ${concurrency} parallel worker(s)`))}`);
+            console.log(pc.cyan(`    Pool Max: 80 connections | Active Workers: ${concurrency}`));
 
             // fresh cache provider for each concurrency level
             const cache = new MemoryCacheProvider({ maxEntries: 10000 });
@@ -388,11 +430,13 @@ async function runRealBench() {
                 },
             });
 
-            console.log(pc.yellow(`  • Pre-warming connection pool (${concurrency} workers)...`));
+            console.log(pc.yellow(`[${new Date().toISOString()}]   • Pre-warming connection pool (${concurrency} workers)...`));
             await adapter.warmup(concurrency, 'SELECT 1 FROM hadiths LIMIT 1');
 
-            console.log(pc.yellow(`  • Running ${iterations} Cold Strikes...`));
+            console.log(pc.yellow(`[${new Date().toISOString()}]   • Running ${iterations} Cold Strikes...`));
+            const stopMonitor = await startStatActivityMonitor(concurrency, statLogPath);
             const coldRes = await runConcurrentBench(coldEngine, queries, concurrency, iterations, true);
+            await stopMonitor();
             const coldLatencies = coldRes.latencies.sort((a, b) => a - b);
 
             const coldAvg = coldLatencies.reduce((a, b) => a + b, 0) / coldLatencies.length;
@@ -413,9 +457,9 @@ async function runRealBench() {
 
             console.log(pc.dim(`    Cold Avg: ${coldAvg.toFixed(2)}ms | p50: ${coldP50.toFixed(2)}ms | p95: ${coldP95.toFixed(2)}ms | p99: ${coldP99.toFixed(2)}ms | Throughput: ${coldThroughput} req/sec`));
             console.log(pc.dim('    Breakdown by Category:'));
-            const catStats = reportBreakdown(coldRes.samples, 'category');
+            const catStats = reportBreakdown(coldRes.samples, 'category', coldRes.elapsed);
             console.log(pc.dim('    Breakdown by Execution Path:'));
-            const pathStats = reportBreakdown(coldRes.samples, 'path');
+            const pathStats = reportBreakdown(coldRes.samples, 'path', coldRes.elapsed);
             const matrix = reportCategoryByPathTable(coldRes.samples);
             const stageStats = reportStageBreakdown(coldRes.samples);
             reportSlowestQueries(coldRes.samples, 5);
@@ -427,12 +471,12 @@ async function runRealBench() {
             reportData.cold[concurrency].stages = stageStats;
             reportData.cold[concurrency].docker = dockerStats;
 
-            console.log(pc.yellow(`  • Priming in-memory cache...`));
+            console.log(pc.yellow(`[${new Date().toISOString()}]   • Priming in-memory cache...`));
             for (const q of queries) {
                 await hotEngine.search<Row>({ query: q.q, limit: 20, skipTotalCount: true });
             }
 
-            console.log(pc.yellow(`  • Running ${iterations} Hot Strikes (100% Cache hits)...`));
+            console.log(pc.yellow(`[${new Date().toISOString()}]   • Running ${iterations} Hot Strikes (100% Cache hits)...`));
             const hotRes = await runConcurrentBench(hotEngine, queries, concurrency, iterations, true);
             const hotLatencies = hotRes.latencies.sort((a, b) => a - b);
 
@@ -443,6 +487,8 @@ async function runRealBench() {
             const hotP99 = getPercentile(hotLatencies, 99);
             const hotThroughput = Math.round((hotLatencies.length / (hotRes.elapsed / 1000)));
 
+            const hotPathStats = reportBreakdown(hotRes.samples, 'path', hotRes.elapsed);
+
             reportData.hot[concurrency] = {
                 avg: parseFloat(hotAvg.toFixed(3)),
                 p50: parseFloat(hotP50.toFixed(3)),
@@ -450,13 +496,14 @@ async function runRealBench() {
                 p95: parseFloat(hotP95.toFixed(3)),
                 p99: parseFloat(hotP99.toFixed(3)),
                 throughput: hotThroughput,
+                paths: hotPathStats,
             };
 
             console.log(pc.dim(`    Hot Avg: ${hotAvg.toFixed(3)}ms | p50: ${hotP50.toFixed(3)}ms | p95: ${hotP95.toFixed(3)}ms | p99: ${hotP99.toFixed(3)}ms | Throughput: ${hotThroughput} req/sec`));
         }
 
         // --- PRINT FINAL REPORT ---
-        console.log(`\n\n  ${pc.bold(pc.bgGreen(pc.black(' PERFORMANCE REPORT ')))}`);
+        console.log(`\n\n  ${pc.bold(pc.bgGreen(pc.black(' PERFORMANCE REPORT ')))} (Pool Max: 80)`);
         console.log(pc.dim('  ┌─────────────┬─────────────┬─────────────┬─────────────┬─────────────┬─────────────┐'));
         console.log(pc.dim('  │ Concurrency │ Avg Latency │ p50 Latency │ p95 Latency │ p99 Latency │ Throughput  │'));
         console.log(pc.dim('  ├─────────────┼─────────────┼─────────────┼─────────────┼─────────────┼─────────────┤'));
@@ -487,12 +534,12 @@ async function runRealBench() {
         }
         console.log(pc.dim('  └─────────────┴─────────────┴─────────────┴─────────────┴─────────────┴─────────────┘'));
 
-        // Save to baseline json
+        // Save to results json (v3.0.0)
         const benchDir = path.resolve(__dirname, '../../bench');
         await fs.mkdir(benchDir, { recursive: true });
-        const filePath = path.join(benchDir, 'baseline-1.4.1.json');
+        const filePath = path.join(benchDir, 'results-3.0.0.json');
         await fs.writeFile(filePath, JSON.stringify(reportData, null, 2));
-        console.log(pc.green(`\n✅ Saved baseline report to: ${pc.bold(filePath)}`));
+        console.log(pc.green(`\n✅ Saved benchmark report to: ${pc.bold(filePath)}`));
 
     } catch (err: any) {
         console.error(pc.red('\n❌ Benchmark failed:'), err?.message || err);
