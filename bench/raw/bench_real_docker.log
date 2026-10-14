@@ -1,3 +1,9 @@
+=== bench:real Execution Log ===
+Started: 2026-10-14T17:12:30.889Z
+
+time="2026-10-14T22:12:31+05:00" level=warning msg="C:\\Users\\Intel\\Desktop\\pg\\pg-smart-search\\docker-compose.bench.yml: the attribute `version` is obsolete, it will be ignored, please remove it to avoid potential confusion"
+time="2026-10-14T22:12:31+05:00" level=warning msg="Found orphan containers ([pg-smart-search-postgres-test-1]) for this project. If you removed or renamed this service in your compose file, you can run this command with the --remove-orphans flag to clean it up."
+ Container pg-bench-db  Running
 
 > pg-smart-search@3.0.0 bench:real
 > ts-node src/cli/bench-real.ts
@@ -11,210 +17,244 @@
 ✅ Generated dictionary of 300 realistic categorized search queries.
 
   • Measuring Cold Start baseline...
-  • Cold start WITHOUT warmup: warmup=0ms, first burst max=1086.6ms, total=1091.4ms
-  • Cold start WITH warmup: warmup=83ms, first burst max=148.6ms, total=149.0ms
+  • Cold start WITHOUT warmup: warmup=0ms, first burst max=656.6ms, total=669.7ms
+  • Cold start WITH warmup: warmup=124ms, first burst max=258.3ms, total=259.7ms
 
-🧪 TESTING CONCURRENCY LEVEL: 1 parallel worker(s)
-  • Pre-warming connection pool (1 workers)...
-  • Running 300 Cold Strikes...
-    Cold Avg: 31.39ms | p50: 17.89ms | p95: 96.04ms | p99: 243.87ms | Throughput: 32 req/sec
+[2026-10-14T17:12:55.434Z] 🧪 TESTING CONCURRENCY LEVEL: 1 parallel worker(s)
+    Pool Max: 80 connections | Active Workers: 1
+[2026-10-14T17:12:55.435Z]   • Pre-warming connection pool (1 workers)...
+[2026-10-14T17:12:55.456Z]   • Running 300 Cold Strikes...
+    Cold Avg: 25.45ms | p50: 19.93ms | p95: 61.76ms | p99: 169.83ms | Throughput: 39 req/sec
     Breakdown by Category:
-     typo               count=  75  p50=20.0ms  p95=133.3ms  p99=407.3ms
-     substring          count=  75  p50=30.1ms  p95=111.5ms  p99=201.1ms
-     exact              count=  75  p50=8.1ms  p95=87.3ms  p99=194.2ms
-     miss               count=  75  p50=16.9ms  p95=32.3ms  p99=37.0ms
+     typo               count=  75  p50=21.9ms  p95=89.8ms  p99=157.1ms  rps=9.8
+     miss               count=  75  p50=19.6ms  p95=25.3ms  p99=30.0ms  rps=9.8
+     substring          count=  75  p50=28.5ms  p95=73.0ms  p99=119.9ms  rps=9.8
+     exact              count=  75  p50=7.9ms  p95=53.4ms  p99=186.0ms  rps=9.8
     Breakdown by Execution Path:
-     dictionary_fuzzy   count=  67  p50=20.9ms  p95=166.4ms  p99=434.6ms
-     standard           count=  67  p50=31.9ms  p95=119.4ms  p99=205.6ms
-     fts_relevance      count=  87  p50=6.7ms  p95=54.4ms  p99=192.5ms
-     miss               count=  75  p50=16.9ms  p95=32.3ms  p99=37.0ms
-     fts_recency        count=   4  p50=47.1ms  p95=79.4ms  p99=82.7ms
+     dictionary_fuzzy   count=  72  p50=22.0ms  p95=90.7ms  p99=161.1ms  rps=9.4
+     miss               count=  75  p50=19.6ms  p95=25.3ms  p99=30.0ms  rps=9.8
+     standard           count=  63  p50=30.2ms  p95=70.7ms  p99=133.0ms  rps=8.2
+     fts_relevance      count=  83  p50=6.1ms  p95=36.2ms  p99=180.9ms  rps=10.9
+     fts_recency        count=   7  p50=22.5ms  p95=76.8ms  p99=82.0ms  rps=0.9
 
      📊 Contingency Matrix: Category × Execution Path
      Category    dictionary_fuzzy      fts_recency    fts_relevance             miss         standard     Total
      ----------------------------------------------------------------------------------------------------------
-     exact                      0                4               71                0                0        75
-     substring                  0                0                8                0               67        75
-     typo                      67                0                8                0                0        75
+     exact                      0                5               70                0                0        75
+     substring                  0                1               11                0               63        75
+     typo                      72                1                2                0                0        75
      miss                       0                0                0               75                0        75
 
 
-     ⏱️  Stage Latencies for dictionary_fuzzy (N=67):
+     ⏱️  Stage Latencies for dictionary_fuzzy (N=72):
      Stage           Count    p50 (ms)    p95 (ms)    Avg (ms)
      --------------------------------------------------------------
-     total                   67       19.31      163.61       46.68
-     fts_first               67        2.28        5.75        2.68
-     dict_lookup             67        9.52       30.54       11.77
-     ilike                   67       12.24       34.56       14.87
-     fts_corrected           67        5.16      124.19       30.01
+     total                   72       20.03       88.96       30.47
+     fts_first               72        2.41        3.24        2.54
+     dict_lookup             72        6.17        8.51        6.34
+     ilike                   72        9.01       27.13       11.71
+     fts_corrected           72        5.13       80.71       16.61
      Avg SQL round-trips: 3.0
 
      🐢 Top 5 Slowest Queries:
-     [typo] "strikres" -> path=dictionary_fuzzy took 660.1ms
-     [typo] "killres" -> path=dictionary_fuzzy took 318.5ms
-     [typo] "drivnig" -> path=dictionary_fuzzy took 312.8ms
-     [substring] "usedsk" -> path=standard took 243.2ms
-     [exact] "suffer" -> path=fts_relevance took 204.7ms
+     [typo] "pushde" -> path=dictionary_fuzzy took 257.6ms
+     [exact] "reject" -> path=fts_relevance took 233.7ms
+     [substring] "ankrup" -> path=standard took 224.3ms
+     [exact] "australians" -> path=fts_relevance took 169.3ms
+     [typo] "bnedigo" -> path=dictionary_fuzzy took 121.7ms
+/bin/sh: 1: docker: not found
     Docker Container Stats: N/A
-  • Priming in-memory cache...
-  • Running 300 Hot Strikes (100% Cache hits)...
-    Hot Avg: 3.579ms | p50: 0.143ms | p95: 14.321ms | p99: 20.820ms | Throughput: 279 req/sec
+[2026-10-14T17:13:03.166Z]   • Priming in-memory cache...
+[2026-10-14T17:13:07.805Z]   • Running 300 Hot Strikes (100% Cache hits)...
+     dictionary_fuzzy   count=  72  p50=0.1ms  p95=0.2ms  p99=0.3ms  rps=61.7
+     miss               count=  75  p50=14.7ms  p95=17.8ms  p99=20.1ms  rps=64.3
+     standard           count=  63  p50=0.1ms  p95=0.2ms  p99=0.3ms  rps=54.0
+     fts_relevance      count=  83  p50=0.1ms  p95=0.3ms  p99=0.4ms  rps=71.2
+     fts_recency        count=   7  p50=0.1ms  p95=0.2ms  p99=0.2ms  rps=6.0
+    Hot Avg: 3.884ms | p50: 0.131ms | p95: 16.390ms | p99: 17.827ms | Throughput: 257 req/sec
 
-🧪 TESTING CONCURRENCY LEVEL: 8 parallel worker(s)
-  • Pre-warming connection pool (8 workers)...
-  • Running 300 Cold Strikes...
-    Cold Avg: 31.82ms | p50: 28.26ms | p95: 66.68ms | p99: 107.83ms | Throughput: 247 req/sec
+[2026-10-14T17:13:08.973Z] 🧪 TESTING CONCURRENCY LEVEL: 8 parallel worker(s)
+    Pool Max: 80 connections | Active Workers: 8
+[2026-10-14T17:13:08.974Z]   • Pre-warming connection pool (8 workers)...
+[2026-10-14T17:13:09.043Z]   • Running 300 Cold Strikes...
+    Cold Avg: 28.52ms | p50: 26.25ms | p95: 54.87ms | p99: 83.33ms | Throughput: 278 req/sec
     Breakdown by Category:
-     exact              count=  75  p50=12.0ms  p95=32.6ms  p99=41.0ms
-     typo               count=  75  p50=35.6ms  p95=82.8ms  p99=109.4ms
-     miss               count=  75  p50=28.3ms  p95=53.4ms  p99=61.0ms
-     substring          count=  75  p50=34.8ms  p95=81.7ms  p99=133.1ms
+     substring          count=  75  p50=31.6ms  p95=69.9ms  p99=145.1ms  rps=69.5
+     miss               count=  75  p50=29.5ms  p95=50.8ms  p99=70.7ms  rps=69.5
+     typo               count=  75  p50=24.4ms  p95=61.7ms  p99=103.6ms  rps=69.5
+     exact              count=  75  p50=11.5ms  p95=45.0ms  p99=50.7ms  rps=69.5
     Breakdown by Execution Path:
-     fts_relevance      count=  87  p50=10.8ms  p95=28.5ms  p99=39.6ms
-     dictionary_fuzzy   count=  67  p50=36.7ms  p95=87.1ms  p99=109.9ms
-     miss               count=  75  p50=28.3ms  p95=53.4ms  p99=61.0ms
-     standard           count=  67  p50=37.3ms  p95=83.4ms  p99=134.3ms
-     fts_recency        count=   4  p50=27.5ms  p95=34.4ms  p99=35.1ms
+     fts_relevance      count=  83  p50=10.5ms  p95=34.3ms  p99=50.3ms  rps=76.9
+     miss               count=  75  p50=29.5ms  p95=50.8ms  p99=70.7ms  rps=69.5
+     dictionary_fuzzy   count=  72  p50=24.7ms  p95=62.3ms  p99=105.0ms  rps=66.7
+     standard           count=  63  p50=33.9ms  p95=72.4ms  p99=173.6ms  rps=58.4
+     fts_recency        count=   7  p50=27.2ms  p95=48.0ms  p99=48.9ms  rps=6.5
 
      📊 Contingency Matrix: Category × Execution Path
      Category    dictionary_fuzzy      fts_recency    fts_relevance             miss         standard     Total
      ----------------------------------------------------------------------------------------------------------
-     exact                      0                4               71                0                0        75
-     substring                  0                0                8                0               67        75
-     typo                      67                0                8                0                0        75
+     exact                      0                5               70                0                0        75
+     substring                  0                1               11                0               63        75
+     typo                      72                1                2                0                0        75
      miss                       0                0                0               75                0        75
 
 
-     ⏱️  Stage Latencies for dictionary_fuzzy (N=67):
+     ⏱️  Stage Latencies for dictionary_fuzzy (N=72):
      Stage           Count    p50 (ms)    p95 (ms)    Avg (ms)
      --------------------------------------------------------------
-     total                   67       31.66       78.84       37.36
-     fts_first               67        3.64       11.16        4.93
-     dict_lookup             67       15.81       48.21       20.55
-     ilike                   67        8.03       28.62       11.10
-     fts_corrected           67        8.83       28.21       11.44
+     total                   72       20.81       55.92       26.68
+     fts_first               72        3.00        6.29        3.57
+     dict_lookup             72        8.01       11.29        8.48
+     ilike                   72        6.80       14.48        7.63
+     fts_corrected           72        7.42       44.16       13.64
      Avg SQL round-trips: 3.0
 
      🐢 Top 5 Slowest Queries:
-     [substring] "tation" -> path=standard took 143.7ms
-     [substring] "ackin" -> path=standard took 129.4ms
-     [typo] "killres" -> path=dictionary_fuzzy took 114.1ms
-     [typo] "tkoenistic" -> path=dictionary_fuzzy took 107.8ms
-     [typo] "sdielines" -> path=dictionary_fuzzy took 100.2ms
+     [substring] "ankrup" -> path=standard took 321.1ms
+     [typo] "probde" -> path=dictionary_fuzzy took 137.0ms
+     [typo] "bnedigo" -> path=dictionary_fuzzy took 91.9ms
+     [substring] "tatio" -> path=standard took 83.2ms
+     [substring] "tanhop" -> path=standard took 81.4ms
+/bin/sh: 1: docker: not found
     Docker Container Stats: N/A
-  • Priming in-memory cache...
-  • Running 300 Hot Strikes (100% Cache hits)...
-    Hot Avg: 8.354ms | p50: 0.173ms | p95: 38.060ms | p99: 57.221ms | Throughput: 932 req/sec
+[2026-10-14T17:13:10.177Z]   • Priming in-memory cache...
+[2026-10-14T17:13:14.897Z]   • Running 300 Hot Strikes (100% Cache hits)...
+     dictionary_fuzzy   count=  72  p50=0.1ms  p95=0.4ms  p99=0.6ms  rps=248.5
+     standard           count=  63  p50=0.1ms  p95=0.4ms  p99=0.6ms  rps=217.5
+     fts_relevance      count=  83  p50=0.1ms  p95=0.4ms  p99=0.5ms  rps=286.5
+     miss               count=  75  p50=29.2ms  p95=41.1ms  p99=44.5ms  rps=258.9
+     fts_recency        count=   7  p50=0.1ms  p95=0.2ms  p99=0.2ms  rps=24.2
+    Hot Avg: 7.514ms | p50: 0.144ms | p95: 33.694ms | p99: 41.634ms | Throughput: 1036 req/sec
 
-🧪 TESTING CONCURRENCY LEVEL: 32 parallel worker(s)
-  • Pre-warming connection pool (32 workers)...
-  • Running 300 Cold Strikes...
-    Cold Avg: 136.44ms | p50: 118.82ms | p95: 253.31ms | p99: 596.68ms | Throughput: 230 req/sec
+[2026-10-14T17:13:15.189Z] 🧪 TESTING CONCURRENCY LEVEL: 32 parallel worker(s)
+    Pool Max: 80 connections | Active Workers: 32
+[2026-10-14T17:13:15.189Z]   • Pre-warming connection pool (32 workers)...
+[2026-10-14T17:13:15.312Z]   • Running 300 Cold Strikes...
+    Cold Avg: 121.40ms | p50: 111.44ms | p95: 221.42ms | p99: 429.59ms | Throughput: 257 req/sec
     Breakdown by Category:
-     exact              count=  75  p50=55.9ms  p95=114.1ms  p99=177.9ms
-     substring          count=  75  p50=129.9ms  p95=546.5ms  p99=615.2ms
-     typo               count=  75  p50=135.0ms  p95=296.7ms  p99=588.7ms
-     miss               count=  75  p50=143.2ms  p95=515.5ms  p99=574.6ms
+     exact              count=  75  p50=55.9ms  p95=111.2ms  p99=120.3ms  rps=64.2
+     substring          count=  75  p50=125.9ms  p95=202.3ms  p99=409.8ms  rps=64.2
+     typo               count=  75  p50=109.3ms  p95=416.4ms  p99=452.9ms  rps=64.2
+     miss               count=  75  p50=148.4ms  p95=216.7ms  p99=241.5ms  rps=64.2
     Breakdown by Execution Path:
-     fts_relevance      count=  87  p50=53.9ms  p95=108.2ms  p99=177.8ms
-     miss               count=  75  p50=143.2ms  p95=515.5ms  p99=574.6ms
-     standard           count=  67  p50=142.4ms  p95=547.8ms  p99=615.9ms
-     dictionary_fuzzy   count=  67  p50=137.2ms  p95=403.1ms  p99=592.0ms
-     fts_recency        count=   4  p50=110.1ms  p95=119.1ms  p99=120.2ms
+     fts_relevance      count=  83  p50=53.1ms  p95=110.8ms  p99=118.6ms  rps=71.1
+     standard           count=  63  p50=136.4ms  p95=218.4ms  p99=409.8ms  rps=54.0
+     dictionary_fuzzy   count=  72  p50=110.4ms  p95=419.2ms  p99=453.5ms  rps=61.7
+     miss               count=  75  p50=148.4ms  p95=216.7ms  p99=241.5ms  rps=64.2
+     fts_recency        count=   7  p50=77.2ms  p95=104.7ms  p99=105.4ms  rps=6.0
 
      📊 Contingency Matrix: Category × Execution Path
      Category    dictionary_fuzzy      fts_recency    fts_relevance             miss         standard     Total
      ----------------------------------------------------------------------------------------------------------
-     exact                      0                4               71                0                0        75
-     substring                  0                0                8                0               67        75
-     typo                      67                0                8                0                0        75
+     exact                      0                5               70                0                0        75
+     substring                  0                1               11                0               63        75
+     typo                      72                1                2                0                0        75
      miss                       0                0                0               75                0        75
 
 
-     ⏱️  Stage Latencies for dictionary_fuzzy (N=67):
+     ⏱️  Stage Latencies for dictionary_fuzzy (N=72):
      Stage           Count    p50 (ms)    p95 (ms)    Avg (ms)
      --------------------------------------------------------------
-     total                   67      112.90      371.04      134.17
-     fts_first               67       21.95       45.43       25.14
-     dict_lookup             67       51.09      314.94       71.23
-     ilike                   67       26.85       82.51       32.09
-     fts_corrected           67       30.10       83.87       37.31
+     total                   72       86.00      376.59      121.00
+     fts_first               72       23.32       49.92       24.09
+     dict_lookup             72       25.29       46.82       27.48
+     ilike                   72       22.71       48.05       26.53
+     fts_corrected           72       31.84      330.72       67.70
      Avg SQL round-trips: 3.0
 
      🐢 Top 5 Slowest Queries:
-     [substring] "tation" -> path=standard took 621.6ms
-     [typo] "strikres" -> path=dictionary_fuzzy took 618.9ms
-     [substring] "dvocat" -> path=standard took 613.0ms
-     [substring] "utclas" -> path=standard took 596.5ms
-     [typo] "tkoenistic" -> path=dictionary_fuzzy took 578.1ms
+     [typo] "circultaes" -> path=dictionary_fuzzy took 467.0ms
+     [typo] "hantuchvoa" -> path=dictionary_fuzzy took 448.0ms
+     [typo] "probde" -> path=dictionary_fuzzy took 431.0ms
+     [typo] "pietresen" -> path=dictionary_fuzzy took 429.6ms
+     [typo] "tralwing" -> path=dictionary_fuzzy took 410.8ms
+/bin/sh: 1: docker: not found
     Docker Container Stats: N/A
-  • Priming in-memory cache...
-  • Running 300 Hot Strikes (100% Cache hits)...
-    Hot Avg: 80.704ms | p50: 0.864ms | p95: 336.793ms | p99: 798.165ms | Throughput: 363 req/sec
+[2026-10-14T17:13:16.530Z]   • Priming in-memory cache...
+[2026-10-14T17:13:20.805Z]   • Running 300 Hot Strikes (100% Cache hits)...
+     dictionary_fuzzy   count=  72  p50=0.2ms  p95=9.6ms  p99=10.2ms  rps=166.4
+     standard           count=  63  p50=0.2ms  p95=9.4ms  p99=10.4ms  rps=145.6
+     fts_relevance      count=  83  p50=0.3ms  p95=10.0ms  p99=10.4ms  rps=191.8
+     fts_recency        count=   7  p50=0.2ms  p95=2.1ms  p99=2.8ms  rps=16.2
+     miss               count=  75  p50=166.7ms  p95=273.0ms  p99=322.9ms  rps=173.3
+    Hot Avg: 43.663ms | p50: 0.923ms | p95: 206.760ms | p99: 273.816ms | Throughput: 693 req/sec
 
-🧪 TESTING CONCURRENCY LEVEL: 64 parallel worker(s)
-  • Pre-warming connection pool (64 workers)...
-  • Running 300 Cold Strikes...
-    Cold Avg: 353.68ms | p50: 305.75ms | p95: 1119.03ms | p99: 1227.01ms | Throughput: 170 req/sec
+[2026-10-14T17:13:21.239Z] 🧪 TESTING CONCURRENCY LEVEL: 64 parallel worker(s)
+    Pool Max: 80 connections | Active Workers: 64
+[2026-10-14T17:13:21.239Z]   • Pre-warming connection pool (64 workers)...
+[2026-10-14T17:13:21.360Z]   • Running 300 Cold Strikes...
+    Cold Avg: 245.44ms | p50: 231.52ms | p95: 659.20ms | p99: 771.32ms | Throughput: 241 req/sec
     Breakdown by Category:
-     exact              count=  75  p50=133.8ms  p95=278.5ms  p99=384.6ms
-     typo               count=  75  p50=370.4ms  p95=639.6ms  p99=1162.1ms
-     substring          count=  75  p50=380.9ms  p95=850.0ms  p99=1335.3ms
-     miss               count=  75  p50=346.5ms  p95=1215.7ms  p99=1303.4ms
+     substring          count=  75  p50=251.4ms  p95=767.4ms  p99=781.4ms  rps=60.1
+     exact              count=  75  p50=95.7ms  p95=197.5ms  p99=240.5ms  rps=60.1
+     typo               count=  75  p50=237.7ms  p95=765.6ms  p99=814.7ms  rps=60.1
+     miss               count=  75  p50=299.9ms  p95=421.2ms  p99=451.7ms  rps=60.1
     Breakdown by Execution Path:
-     fts_relevance      count=  87  p50=137.0ms  p95=250.0ms  p99=327.0ms
-     dictionary_fuzzy   count=  67  p50=396.7ms  p95=640.4ms  p99=1162.6ms
-     miss               count=  71  p50=373.1ms  p95=1216.2ms  p99=1316.4ms
-     fuzzy_skipped      count=   4  p50=223.3ms  p95=224.5ms  p99=224.6ms
-     standard           count=  67  p50=391.4ms  p95=1063.5ms  p99=1335.4ms
-     fts_recency        count=   4  p50=250.6ms  p95=423.8ms  p99=431.8ms
+     fts_relevance      count=  83  p50=92.7ms  p95=197.3ms  p99=240.4ms  rps=66.6
+     fts_recency        count=   7  p50=143.5ms  p95=188.9ms  p99=193.9ms  rps=5.6
+     dictionary_fuzzy   count=  72  p50=238.3ms  p95=766.1ms  p99=814.8ms  rps=57.7
+     standard           count=  63  p50=262.6ms  p95=768.1ms  p99=786.3ms  rps=50.5
+     miss               count=  75  p50=299.9ms  p95=421.2ms  p99=451.7ms  rps=60.1
 
      📊 Contingency Matrix: Category × Execution Path
-     Category    dictionary_fuzzy      fts_recency    fts_relevance    fuzzy_skipped             miss         standard     Total
-     ---------------------------------------------------------------------------------------------------------------------------
-     exact                      0                4               71                0                0                0        75
-     substring                  0                0                8                0                0               67        75
-     typo                      67                0                8                0                0                0        75
-     miss                       0                0                0                4               71                0        75
+     Category    dictionary_fuzzy      fts_recency    fts_relevance             miss         standard     Total
+     ----------------------------------------------------------------------------------------------------------
+     exact                      0                5               70                0                0        75
+     substring                  0                1               11                0               63        75
+     typo                      72                1                2                0                0        75
+     miss                       0                0                0               75                0        75
 
 
-     ⏱️  Stage Latencies for dictionary_fuzzy (N=67):
+     ⏱️  Stage Latencies for dictionary_fuzzy (N=72):
      Stage           Count    p50 (ms)    p95 (ms)    Avg (ms)
      --------------------------------------------------------------
-     total                   67      298.05      557.77      346.69
-     fts_first               67       73.47      178.75       83.52
-     dict_lookup             67      114.04      355.64      165.34
-     ilike                   67       79.41      186.75       88.69
-     fts_corrected           67       86.84      188.29       97.07
+     total                   72      175.82      724.83      247.75
+     fts_first               72       47.03       83.55       48.61
+     dict_lookup             72       51.42       99.56       57.99
+     ilike                   72       48.00       93.38       53.62
+     fts_corrected           72       62.58      607.83      136.37
      Avg SQL round-trips: 3.0
 
      🐢 Top 5 Slowest Queries:
-     [miss] "zq2vurwqm" -> path=miss took 1544.0ms
-     [substring] "orbel" -> path=standard took 1336.4ms
-     [substring] "utclas" -> path=standard took 1334.9ms
-     [substring] "dvocat" -> path=standard took 1225.9ms
-     [substring] "ideline" -> path=standard took 1223.6ms
+     [typo] "pushde" -> path=dictionary_fuzzy took 816.0ms
+     [typo] "staiton" -> path=dictionary_fuzzy took 814.3ms
+     [substring] "assacre" -> path=standard took 811.4ms
+     [substring] "alanc" -> path=standard took 770.9ms
+     [typo] "symtpoms" -> path=dictionary_fuzzy took 770.8ms
+/bin/sh: 1: docker: not found
     Docker Container Stats: N/A
-  • Priming in-memory cache...
-  • Running 300 Hot Strikes (100% Cache hits)...
-    Hot Avg: 161.655ms | p50: 12.954ms | p95: 764.218ms | p99: 786.544ms | Throughput: 357 req/sec
+[2026-10-14T17:13:22.664Z]   • Priming in-memory cache...
+[2026-10-14T17:13:27.154Z]   • Running 300 Hot Strikes (100% Cache hits)...
+     dictionary_fuzzy   count=  72  p50=1.1ms  p95=7.1ms  p99=7.6ms  rps=195.8
+     standard           count=  63  p50=1.5ms  p95=7.0ms  p99=7.5ms  rps=171.3
+     fts_relevance      count=  83  p50=2.1ms  p95=7.2ms  p99=7.5ms  rps=225.7
+     fts_recency        count=   7  p50=0.2ms  p95=3.2ms  p99=3.6ms  rps=19.0
+     miss               count=  75  p50=280.3ms  p95=325.8ms  p99=339.0ms  rps=203.9
+    Hot Avg: 66.525ms | p50: 2.325ms | p95: 302.818ms | p99: 332.950ms | Throughput: 816 req/sec
 
 
-   PERFORMANCE REPORT 
+   PERFORMANCE REPORT  (Pool Max: 80)
   ┌─────────────┬─────────────┬─────────────┬─────────────┬─────────────┬─────────────┐
   │ Concurrency │ Avg Latency │ p50 Latency │ p95 Latency │ p99 Latency │ Throughput  │
   ├─────────────┼─────────────┼─────────────┼─────────────┼─────────────┼─────────────┤
   │ COLD CORES  │             │             │             │             │             │
-  │ 1 worker(s) │     31.4 ms │     17.9 ms │     96.0 ms │    243.9 ms │      32 rps │
-  │ 8 worker(s) │     31.8 ms │     28.3 ms │     66.7 ms │    107.8 ms │     247 rps │
-  │ 32 worker(s) │    136.4 ms │    118.8 ms │    253.3 ms │    596.7 ms │     230 rps │
-  │ 64 worker(s) │    353.7 ms │    305.8 ms │   1119.0 ms │   1227.0 ms │     170 rps │
+  │ 1 worker(s) │     25.4 ms │     19.9 ms │     61.8 ms │    169.8 ms │      39 rps │
+  │ 8 worker(s) │     28.5 ms │     26.3 ms │     54.9 ms │     83.3 ms │     278 rps │
+  │ 32 worker(s) │    121.4 ms │    111.4 ms │    221.4 ms │    429.6 ms │     257 rps │
+  │ 64 worker(s) │    245.4 ms │    231.5 ms │    659.2 ms │    771.3 ms │     241 rps │
   ├─────────────┼─────────────┼─────────────┼─────────────┼─────────────┼─────────────┤
   │ HOT CACHED  │             │             │             │             │             │
-  │ 1 worker(s) │    3.579 ms │    0.143 ms │   14.321 ms │   20.820 ms │     279 rps │
-  │ 8 worker(s) │    8.354 ms │    0.173 ms │   38.060 ms │   57.221 ms │     932 rps │
-  │ 32 worker(s) │   80.704 ms │    0.864 ms │  336.793 ms │  798.165 ms │     363 rps │
-  │ 64 worker(s) │  161.655 ms │   12.954 ms │  764.218 ms │  786.544 ms │     357 rps │
+  │ 1 worker(s) │    3.884 ms │    0.131 ms │   16.390 ms │   17.827 ms │     257 rps │
+  │ 8 worker(s) │    7.514 ms │    0.144 ms │   33.694 ms │   41.634 ms │   1,036 rps │
+  │ 32 worker(s) │   43.663 ms │    0.923 ms │  206.760 ms │  273.816 ms │     693 rps │
+  │ 64 worker(s) │   66.525 ms │    2.325 ms │  302.818 ms │  332.950 ms │     816 rps │
   └─────────────┴─────────────┴─────────────┴─────────────┴─────────────┴─────────────┘
 
-✅ Saved baseline report to: /app/bench/baseline-1.4.1.json
+✅ Saved benchmark report to: /app/bench/results-3.0.0.json
+npm notice
+npm notice New major version of npm available! 10.8.2 -> 12.2.0
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.0
+npm notice To update run: npm install -g npm@12.2.0
+npm notice
+
+Finished: 2026-10-14T17:13:28.418Z (Exit Code: 0)

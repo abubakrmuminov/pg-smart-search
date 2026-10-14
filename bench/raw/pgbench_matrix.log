@@ -1,0 +1,465 @@
+=== pgbench Suite Benchmark: Server Ceiling & Real FTS ===
+Date: 2026-10-14T17:06:41.749Z
+
+================================================================
+PHASE 1: SELECT 1 — Simple Query Mode
+================================================================
+--- Concurrency: 1, Threads: 1, Mode: simple ---
+>>> docker exec pg-bench-db pgbench -U bench -n -c 1 -j 1 -T 5 -f /tmp/select1.sql bench
+pgbench (16.14)
+transaction type: /tmp/select1.sql
+scaling factor: 1
+query mode: simple
+number of clients: 1
+number of threads: 1
+maximum number of tries: 1
+duration: 5 s
+number of transactions actually processed: 17073
+number of failed transactions: 0 (0.000%)
+latency average = 0.292 ms
+initial connection time = 6.538 ms
+tps = 3418.818138 (without initial connection time)
+[Docker Stats during run (CPU | Mem)]: 
+
+--- Concurrency: 4, Threads: 4, Mode: simple ---
+>>> docker exec pg-bench-db pgbench -U bench -n -c 4 -j 4 -T 5 -f /tmp/select1.sql bench
+pgbench (16.14)
+transaction type: /tmp/select1.sql
+scaling factor: 1
+query mode: simple
+number of clients: 4
+number of threads: 4
+maximum number of tries: 1
+duration: 5 s
+number of transactions actually processed: 68397
+number of failed transactions: 0 (0.000%)
+latency average = 0.292 ms
+initial connection time = 14.921 ms
+tps = 13715.826492 (without initial connection time)
+[Docker Stats during run (CPU | Mem)]: 
+
+--- Concurrency: 12, Threads: 12, Mode: simple ---
+>>> docker exec pg-bench-db pgbench -U bench -n -c 12 -j 12 -T 5 -f /tmp/select1.sql bench
+pgbench (16.14)
+transaction type: /tmp/select1.sql
+scaling factor: 1
+query mode: simple
+number of clients: 12
+number of threads: 12
+maximum number of tries: 1
+duration: 5 s
+number of transactions actually processed: 129799
+number of failed transactions: 0 (0.000%)
+latency average = 0.461 ms
+initial connection time = 29.632 ms
+tps = 26056.511348 (without initial connection time)
+[Docker Stats during run (CPU | Mem)]: 
+
+--- Concurrency: 64, Threads: 12, Mode: simple ---
+>>> docker exec pg-bench-db pgbench -U bench -n -c 64 -j 12 -T 5 -f /tmp/select1.sql bench
+pgbench (16.14)
+transaction type: /tmp/select1.sql
+scaling factor: 1
+query mode: simple
+number of clients: 64
+number of threads: 12
+maximum number of tries: 1
+duration: 5 s
+number of transactions actually processed: 153664
+number of failed transactions: 0 (0.000%)
+latency average = 2.002 ms
+initial connection time = 240.135 ms
+tps = 31966.522357 (without initial connection time)
+[Docker Stats during run (CPU | Mem)]: 
+
+================================================================
+PHASE 2: SELECT 1 — Prepared Query Mode (-M prepared)
+================================================================
+--- Concurrency: 1, Threads: 1, Mode: prepared ---
+>>> docker exec pg-bench-db pgbench -U bench -n -c 1 -j 1 -T 5 -M prepared -f /tmp/select1.sql bench
+pgbench (16.14)
+transaction type: /tmp/select1.sql
+scaling factor: 1
+query mode: prepared
+number of clients: 1
+number of threads: 1
+maximum number of tries: 1
+duration: 5 s
+number of transactions actually processed: 18558
+number of failed transactions: 0 (0.000%)
+latency average = 0.269 ms
+initial connection time = 6.395 ms
+tps = 3716.007929 (without initial connection time)
+[Docker Stats during run (CPU | Mem)]: 
+
+--- Concurrency: 4, Threads: 4, Mode: prepared ---
+>>> docker exec pg-bench-db pgbench -U bench -n -c 4 -j 4 -T 5 -M prepared -f /tmp/select1.sql bench
+pgbench (16.14)
+transaction type: /tmp/select1.sql
+scaling factor: 1
+query mode: prepared
+number of clients: 4
+number of threads: 4
+maximum number of tries: 1
+duration: 5 s
+number of transactions actually processed: 77105
+number of failed transactions: 0 (0.000%)
+latency average = 0.259 ms
+initial connection time = 11.781 ms
+tps = 15453.538972 (without initial connection time)
+[Docker Stats during run (CPU | Mem)]: 
+
+--- Concurrency: 12, Threads: 12, Mode: prepared ---
+>>> docker exec pg-bench-db pgbench -U bench -n -c 12 -j 12 -T 5 -M prepared -f /tmp/select1.sql bench
+pgbench (16.14)
+transaction type: /tmp/select1.sql
+scaling factor: 1
+query mode: prepared
+number of clients: 12
+number of threads: 12
+maximum number of tries: 1
+duration: 5 s
+number of transactions actually processed: 136381
+number of failed transactions: 0 (0.000%)
+latency average = 0.439 ms
+initial connection time = 23.343 ms
+tps = 27321.953343 (without initial connection time)
+[Docker Stats during run (CPU | Mem)]: 
+
+--- Concurrency: 64, Threads: 12, Mode: prepared ---
+>>> docker exec pg-bench-db pgbench -U bench -n -c 64 -j 12 -T 5 -M prepared -f /tmp/select1.sql bench
+pgbench (16.14)
+transaction type: /tmp/select1.sql
+scaling factor: 1
+query mode: prepared
+number of clients: 64
+number of threads: 12
+maximum number of tries: 1
+duration: 5 s
+number of transactions actually processed: 186799
+number of failed transactions: 0 (0.000%)
+latency average = 1.669 ms
+initial connection time = 155.361 ms
+tps = 38347.611463 (without initial connection time)
+[Docker Stats during run (CPU | Mem)]: 
+
+================================================================
+PHASE 3: REAL FTS WORKLOAD (1M rows hadiths, GIN search_vector)
+================================================================
+--- Concurrency: 1, Threads: 1, Real FTS ---
+>>> docker exec pg-bench-db pgbench -U bench -n -c 1 -j 1 -T 8  -f /tmp/fts_0.sql -f /tmp/fts_1.sql -f /tmp/fts_2.sql -f /tmp/fts_3.sql -f /tmp/fts_4.sql -f /tmp/fts_5.sql -f /tmp/fts_6.sql -f /tmp/fts_7.sql -f /tmp/fts_8.sql -f /tmp/fts_9.sql bench
+pgbench (16.14)
+transaction type: multiple scripts
+scaling factor: 1
+query mode: simple
+number of clients: 1
+number of threads: 1
+maximum number of tries: 1
+duration: 8 s
+number of transactions actually processed: 58
+number of failed transactions: 0 (0.000%)
+latency average = 137.952 ms
+initial connection time = 7.610 ms
+tps = 7.248899 (without initial connection time)
+SQL script 1: /tmp/fts_0.sql
+ - weight: 1 (targets 10.0% of total)
+ - 4 transactions (6.9% of total, tps = 0.499924)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 381.790 ms
+ - latency stddev = 585.603 ms
+SQL script 2: /tmp/fts_1.sql
+ - weight: 1 (targets 10.0% of total)
+ - 5 transactions (8.6% of total, tps = 0.624905)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 79.809 ms
+ - latency stddev = 33.614 ms
+SQL script 3: /tmp/fts_2.sql
+ - weight: 1 (targets 10.0% of total)
+ - 4 transactions (6.9% of total, tps = 0.499924)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 33.870 ms
+ - latency stddev = 26.570 ms
+SQL script 4: /tmp/fts_3.sql
+ - weight: 1 (targets 10.0% of total)
+ - 6 transactions (10.3% of total, tps = 0.749886)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 32.499 ms
+ - latency stddev = 26.188 ms
+SQL script 5: /tmp/fts_4.sql
+ - weight: 1 (targets 10.0% of total)
+ - 3 transactions (5.2% of total, tps = 0.374943)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 39.881 ms
+ - latency stddev = 17.988 ms
+SQL script 6: /tmp/fts_5.sql
+ - weight: 1 (targets 10.0% of total)
+ - 3 transactions (5.2% of total, tps = 0.374943)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 83.831 ms
+ - latency stddev = 62.917 ms
+SQL script 7: /tmp/fts_6.sql
+ - weight: 1 (targets 10.0% of total)
+ - 7 transactions (12.1% of total, tps = 0.874867)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 55.577 ms
+ - latency stddev = 89.667 ms
+SQL script 8: /tmp/fts_7.sql
+ - weight: 1 (targets 10.0% of total)
+ - 8 transactions (13.8% of total, tps = 0.999848)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 96.500 ms
+ - latency stddev = 182.146 ms
+SQL script 9: /tmp/fts_8.sql
+ - weight: 1 (targets 10.0% of total)
+ - 9 transactions (15.5% of total, tps = 1.124829)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 372.448 ms
+ - latency stddev = 974.247 ms
+SQL script 10: /tmp/fts_9.sql
+ - weight: 1 (targets 10.0% of total)
+ - 9 transactions (15.5% of total, tps = 1.124829)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 95.568 ms
+ - latency stddev = 225.712 ms
+[Docker Stats during run (CPU | Mem)]: 
+
+--- Concurrency: 8, Threads: 8, Real FTS ---
+>>> docker exec pg-bench-db pgbench -U bench -n -c 8 -j 8 -T 8  -f /tmp/fts_0.sql -f /tmp/fts_1.sql -f /tmp/fts_2.sql -f /tmp/fts_3.sql -f /tmp/fts_4.sql -f /tmp/fts_5.sql -f /tmp/fts_6.sql -f /tmp/fts_7.sql -f /tmp/fts_8.sql -f /tmp/fts_9.sql bench
+pgbench (16.14)
+transaction type: multiple scripts
+scaling factor: 1
+query mode: simple
+number of clients: 8
+number of threads: 8
+maximum number of tries: 1
+duration: 8 s
+number of transactions actually processed: 1897
+number of failed transactions: 0 (0.000%)
+latency average = 33.788 ms
+initial connection time = 21.535 ms
+tps = 236.769225 (without initial connection time)
+SQL script 1: /tmp/fts_0.sql
+ - weight: 1 (targets 10.0% of total)
+ - 176 transactions (9.3% of total, tps = 21.966992)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 42.157 ms
+ - latency stddev = 5.867 ms
+SQL script 2: /tmp/fts_1.sql
+ - weight: 1 (targets 10.0% of total)
+ - 187 transactions (9.9% of total, tps = 23.339929)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 67.867 ms
+ - latency stddev = 7.585 ms
+SQL script 3: /tmp/fts_2.sql
+ - weight: 1 (targets 10.0% of total)
+ - 185 transactions (9.8% of total, tps = 23.090304)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 21.871 ms
+ - latency stddev = 4.692 ms
+SQL script 4: /tmp/fts_3.sql
+ - weight: 1 (targets 10.0% of total)
+ - 173 transactions (9.1% of total, tps = 21.592554)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 23.340 ms
+ - latency stddev = 5.200 ms
+SQL script 5: /tmp/fts_4.sql
+ - weight: 1 (targets 10.0% of total)
+ - 196 transactions (10.3% of total, tps = 24.463241)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 29.803 ms
+ - latency stddev = 5.166 ms
+SQL script 6: /tmp/fts_5.sql
+ - weight: 1 (targets 10.0% of total)
+ - 214 transactions (11.3% of total, tps = 26.709865)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 44.763 ms
+ - latency stddev = 6.516 ms
+SQL script 7: /tmp/fts_6.sql
+ - weight: 1 (targets 10.0% of total)
+ - 191 transactions (10.1% of total, tps = 23.839179)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 21.902 ms
+ - latency stddev = 3.131 ms
+SQL script 8: /tmp/fts_7.sql
+ - weight: 1 (targets 10.0% of total)
+ - 186 transactions (9.8% of total, tps = 23.215116)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 33.826 ms
+ - latency stddev = 8.031 ms
+SQL script 9: /tmp/fts_8.sql
+ - weight: 1 (targets 10.0% of total)
+ - 185 transactions (9.8% of total, tps = 23.090304)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 33.269 ms
+ - latency stddev = 4.648 ms
+SQL script 10: /tmp/fts_9.sql
+ - weight: 1 (targets 10.0% of total)
+ - 204 transactions (10.8% of total, tps = 25.461741)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 18.076 ms
+ - latency stddev = 3.288 ms
+[Docker Stats during run (CPU | Mem)]: 
+
+--- Concurrency: 32, Threads: 12, Real FTS ---
+>>> docker exec pg-bench-db pgbench -U bench -n -c 32 -j 12 -T 8  -f /tmp/fts_0.sql -f /tmp/fts_1.sql -f /tmp/fts_2.sql -f /tmp/fts_3.sql -f /tmp/fts_4.sql -f /tmp/fts_5.sql -f /tmp/fts_6.sql -f /tmp/fts_7.sql -f /tmp/fts_8.sql -f /tmp/fts_9.sql bench
+pgbench (16.14)
+transaction type: multiple scripts
+scaling factor: 1
+query mode: simple
+number of clients: 32
+number of threads: 12
+maximum number of tries: 1
+duration: 8 s
+number of transactions actually processed: 2130
+number of failed transactions: 0 (0.000%)
+latency average = 121.524 ms
+initial connection time = 64.442 ms
+tps = 263.322349 (without initial connection time)
+SQL script 1: /tmp/fts_0.sql
+ - weight: 1 (targets 10.0% of total)
+ - 203 transactions (9.5% of total, tps = 25.095980)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 156.436 ms
+ - latency stddev = 53.067 ms
+SQL script 2: /tmp/fts_1.sql
+ - weight: 1 (targets 10.0% of total)
+ - 209 transactions (9.8% of total, tps = 25.837733)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 240.376 ms
+ - latency stddev = 73.170 ms
+SQL script 3: /tmp/fts_2.sql
+ - weight: 1 (targets 10.0% of total)
+ - 241 transactions (11.3% of total, tps = 29.793749)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 83.428 ms
+ - latency stddev = 42.791 ms
+SQL script 4: /tmp/fts_3.sql
+ - weight: 1 (targets 10.0% of total)
+ - 236 transactions (11.1% of total, tps = 29.175622)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 83.833 ms
+ - latency stddev = 37.902 ms
+SQL script 5: /tmp/fts_4.sql
+ - weight: 1 (targets 10.0% of total)
+ - 203 transactions (9.5% of total, tps = 25.095980)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 103.033 ms
+ - latency stddev = 41.778 ms
+SQL script 6: /tmp/fts_5.sql
+ - weight: 1 (targets 10.0% of total)
+ - 186 transactions (8.7% of total, tps = 22.994346)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 161.252 ms
+ - latency stddev = 56.061 ms
+SQL script 7: /tmp/fts_6.sql
+ - weight: 1 (targets 10.0% of total)
+ - 224 transactions (10.5% of total, tps = 27.692116)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 80.274 ms
+ - latency stddev = 38.163 ms
+SQL script 8: /tmp/fts_7.sql
+ - weight: 1 (targets 10.0% of total)
+ - 235 transactions (11.0% of total, tps = 29.051996)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 117.090 ms
+ - latency stddev = 46.117 ms
+SQL script 9: /tmp/fts_8.sql
+ - weight: 1 (targets 10.0% of total)
+ - 208 transactions (9.8% of total, tps = 25.714107)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 122.304 ms
+ - latency stddev = 43.083 ms
+SQL script 10: /tmp/fts_9.sql
+ - weight: 1 (targets 10.0% of total)
+ - 185 transactions (8.7% of total, tps = 22.870720)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 63.857 ms
+ - latency stddev = 31.409 ms
+[Docker Stats during run (CPU | Mem)]: 
+
+--- Concurrency: 64, Threads: 12, Real FTS ---
+>>> docker exec pg-bench-db pgbench -U bench -n -c 64 -j 12 -T 8  -f /tmp/fts_0.sql -f /tmp/fts_1.sql -f /tmp/fts_2.sql -f /tmp/fts_3.sql -f /tmp/fts_4.sql -f /tmp/fts_5.sql -f /tmp/fts_6.sql -f /tmp/fts_7.sql -f /tmp/fts_8.sql -f /tmp/fts_9.sql bench
+pgbench (16.14)
+transaction type: multiple scripts
+scaling factor: 1
+query mode: simple
+number of clients: 64
+number of threads: 12
+maximum number of tries: 1
+duration: 8 s
+number of transactions actually processed: 2057
+number of failed transactions: 0 (0.000%)
+latency average = 251.863 ms
+initial connection time = 190.501 ms
+tps = 254.106406 (without initial connection time)
+SQL script 1: /tmp/fts_0.sql
+ - weight: 1 (targets 10.0% of total)
+ - 233 transactions (11.3% of total, tps = 28.783079)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 315.797 ms
+ - latency stddev = 113.584 ms
+SQL script 2: /tmp/fts_1.sql
+ - weight: 1 (targets 10.0% of total)
+ - 201 transactions (9.8% of total, tps = 24.830038)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 489.567 ms
+ - latency stddev = 129.755 ms
+SQL script 3: /tmp/fts_2.sql
+ - weight: 1 (targets 10.0% of total)
+ - 219 transactions (10.6% of total, tps = 27.053623)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 162.266 ms
+ - latency stddev = 68.955 ms
+SQL script 4: /tmp/fts_3.sql
+ - weight: 1 (targets 10.0% of total)
+ - 191 transactions (9.3% of total, tps = 23.594713)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 168.913 ms
+ - latency stddev = 84.013 ms
+SQL script 5: /tmp/fts_4.sql
+ - weight: 1 (targets 10.0% of total)
+ - 216 transactions (10.5% of total, tps = 26.683026)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 223.339 ms
+ - latency stddev = 102.417 ms
+SQL script 6: /tmp/fts_5.sql
+ - weight: 1 (targets 10.0% of total)
+ - 217 transactions (10.5% of total, tps = 26.806558)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 319.301 ms
+ - latency stddev = 94.968 ms
+SQL script 7: /tmp/fts_6.sql
+ - weight: 1 (targets 10.0% of total)
+ - 186 transactions (9.0% of total, tps = 22.977050)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 158.589 ms
+ - latency stddev = 68.344 ms
+SQL script 8: /tmp/fts_7.sql
+ - weight: 1 (targets 10.0% of total)
+ - 206 transactions (10.0% of total, tps = 25.447700)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 244.538 ms
+ - latency stddev = 96.120 ms
+SQL script 9: /tmp/fts_8.sql
+ - weight: 1 (targets 10.0% of total)
+ - 191 transactions (9.3% of total, tps = 23.594713)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 239.106 ms
+ - latency stddev = 86.249 ms
+SQL script 10: /tmp/fts_9.sql
+ - weight: 1 (targets 10.0% of total)
+ - 197 transactions (9.6% of total, tps = 24.335908)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 129.220 ms
+ - latency stddev = 60.923 ms
+[Docker Stats during run (CPU | Mem)]: 
+
+================================================================
+pgbench Suite Complete
+================================================================
+
+[Live Stats for SELECT 1 (C=64, -M prepared)]:
+
+
+[Live Stats for Real FTS (C=32, 10 scripts)]:
+

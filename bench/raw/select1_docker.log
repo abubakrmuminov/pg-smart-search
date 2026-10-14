@@ -7,38 +7,38 @@ Target: postgres:5432 (bench)
 {
   "concurrency": 1,
   "iterations": 1000,
-  "elapsedMs": "1120.3",
-  "rps": "892.6",
+  "elapsedMs": "920.6",
+  "rps": "1086.2",
   "poolStats": {
     "maxTotalCount": 1,
-    "minIdleCount": 0,
+    "minIdleCount": 1,
     "maxWaitingCount": 0
   },
   "eventLoopDelayMs": {
     "resolution": 10,
-    "min": "9.110",
-    "p50": "10.232",
-    "mean": "10.485",
-    "p95": "12.632",
-    "p99": "18.203",
-    "max": "19.317"
+    "min": "9.265",
+    "p50": "9.994",
+    "mean": "10.077",
+    "p95": "10.838",
+    "p99": "11.321",
+    "max": "11.731"
   },
   "totalLatencyMs": {
-    "p50": "0.880",
-    "p90": "1.445",
-    "p95": "1.765",
-    "p99": "3.987",
-    "avg": "1.071"
+    "p50": "0.845",
+    "p90": "1.104",
+    "p95": "1.203",
+    "p99": "1.501",
+    "avg": "0.882"
   },
   "connectLatencyMs": {
     "p50": "0.049",
-    "p95": "0.168",
-    "avg": "0.094"
+    "p95": "0.100",
+    "avg": "0.057"
   },
   "queryLatencyMs": {
-    "p50": "0.827",
-    "p95": "1.645",
-    "avg": "0.977"
+    "p50": "0.789",
+    "p95": "1.118",
+    "avg": "0.825"
   }
 }
 
@@ -46,37 +46,37 @@ Target: postgres:5432 (bench)
 {
   "concurrency": 64,
   "iterations": 5000,
-  "elapsedMs": "1768.8",
-  "rps": "2826.8",
+  "elapsedMs": "1543.4",
+  "rps": "3239.5",
   "poolStats": {
     "maxTotalCount": 64,
-    "minIdleCount": 0,
-    "maxWaitingCount": 0
+    "minIdleCount": 1,
+    "maxWaitingCount": 63
   },
   "eventLoopDelayMs": {
     "resolution": 10,
-    "min": "10.289",
-    "p50": "15.852",
-    "mean": "18.967",
-    "p95": "31.965",
-    "p99": "39.911",
-    "max": "68.813"
+    "min": "12.706",
+    "p50": "15.303",
+    "mean": "19.503",
+    "p95": "31.736",
+    "p99": "44.597",
+    "max": "61.637"
   },
   "totalLatencyMs": {
-    "p50": "15.117",
-    "p90": "29.343",
-    "p95": "35.163",
-    "p99": "328.645",
-    "avg": "22.350"
+    "p50": "15.558",
+    "p90": "30.569",
+    "p95": "34.826",
+    "p99": "58.627",
+    "avg": "19.731"
   },
   "connectLatencyMs": {
-    "p50": "0.012",
-    "p95": "0.052",
-    "avg": "4.193"
+    "p50": "0.013",
+    "p95": "0.064",
+    "avg": "0.120"
   },
   "queryLatencyMs": {
-    "p50": "15.105",
-    "p95": "34.638",
-    "avg": "18.157"
+    "p50": "15.542",
+    "p95": "34.656",
+    "avg": "19.611"
   }
 }
