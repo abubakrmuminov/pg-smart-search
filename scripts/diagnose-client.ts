@@ -29,6 +29,12 @@ async function runSelect1Bench(concurrency: number, iterations: number) {
         connectionTimeoutMillis: 10000,
     });
 
+    // Pre-warm pool connections before starting the measurement timer
+    const warmupClients = await Promise.all(
+        Array.from({ length: Math.min(concurrency, 64) }, () => pool.connect())
+    );
+    warmupClients.forEach(c => c.release());
+
     const eld = monitorEventLoopDelay({ resolution: 10 });
     eld.enable();
 
