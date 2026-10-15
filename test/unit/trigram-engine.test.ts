@@ -827,6 +827,67 @@ describe('TrigramSearchEngine — path metadata & warmup (#Turn6 & #Turn10)', ()
         expect(cache.set).not.toHaveBeenCalled();
     });
 
+    it('caches authentic misses (path=miss) with missTTL (default 60s) (#Turn16)', async () => {
+        const cache = {
+            get: jest.fn().mockResolvedValue(null),
+            set: jest.fn().mockResolvedValue(undefined),
+            delete: jest.fn(),
+            clear: jest.fn(),
+        };
+        // All queries return empty (authentic miss across whole chain)
+        const query = jest.fn().mockResolvedValue([]);
+        const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+        const engine = new TrigramSearchEngine(adapter, {
+            ...BASE_CONFIG,
+            tier: SearchTier.STANDARD,
+            cacheProvider: cache as any,
+        });
+
+        const res = await engine.search({ query: 'completelyunknownquery' });
+        expect(res.data.length).toBe(0);
+        expect(res.metadata?.path).toBe('miss');
+        // Must cache miss with default 60s TTL
+        expect(cache.set).toHaveBeenCalledTimes(1);
+        expect(cache.set).toHaveBeenCalledWith(
+            expect.any(String),
+            expect.objectContaining({ data: [] }),
+            60,
+        );
+    });
+
+    it('respects custom missTTL and allows disabling negative caching with missTTL=0 (#Turn16)', async () => {
+        const cache = {
+            get: jest.fn().mockResolvedValue(null),
+            set: jest.fn().mockResolvedValue(undefined),
+            delete: jest.fn(),
+            clear: jest.fn(),
+        };
+        const query = jest.fn().mockResolvedValue([]);
+        const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+
+        // 1. Custom missTTL: 120s
+        const engineCustom = new TrigramSearchEngine(adapter, {
+            ...BASE_CONFIG,
+            tier: SearchTier.STANDARD,
+            cacheProvider: cache as any,
+            missTTL: 120,
+        });
+        await engineCustom.search({ query: 'custommiss' });
+        expect(cache.set).toHaveBeenCalledWith(expect.any(String), expect.anything(), 120);
+
+        cache.set.mockClear();
+
+        // 2. Disabled negative caching (missTTL: 0)
+        const engineDisabled = new TrigramSearchEngine(adapter, {
+            ...BASE_CONFIG,
+            tier: SearchTier.STANDARD,
+            cacheProvider: cache as any,
+            missTTL: 0,
+        });
+        await engineDisabled.search({ query: 'nomisscache' });
+        expect(cache.set).not.toHaveBeenCalled();
+    });
+
     describe('Dictionary-based Fuzzy Search (#Turn11)', () => {
         it('corrects misspelled tokens via single batch query and executes FTS with path dictionary_fuzzy', async () => {
             const query = jest.fn().mockImplementation((sql: string, params: unknown[]) => {
@@ -913,9 +974,9 @@ describe('TrigramSearchEngine — path metadata & warmup (#Turn6 & #Turn10)', ()
                 if (sql.includes('WHERE word = ANY($1::text[])')) {
                     return Promise.resolve([{ word: 'used', ndoc: 100 }]);
                 }
-                // ILIKE (standard): finds substring match!
+                // ILIKE (standard): finds substring match after slight delay so fts_corrected is in flight
                 if (sql.includes('ILIKE')) {
-                    return Promise.resolve([{ id: 42, title: 'Item with useds substring' }]);
+                    return new Promise(resolve => setTimeout(() => resolve([{ id: 42, title: 'Item with useds substring' }]), 20));
                 }
                 // Parallel fts_corrected on 'used': track if abort signal was received
                 if (sql.includes('to_tsvector') && params && params[0] === 'used') {

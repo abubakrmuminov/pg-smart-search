@@ -61,6 +61,11 @@ export interface TrigramEngineConfig {
     cacheProvider?: CacheProvider;
     /** Cache TTL in seconds */
     defaultTTL?: number;
+    /**
+     * Cache TTL in seconds for authentic empty results (path = 'miss').
+     * Defaults to 60 seconds. Set to 0 to disable negative caching (#Turn16).
+     */
+    missTTL?: number;
     /** Optional structured logger */
     logger?: SearchLogger;
     /**
@@ -398,18 +403,34 @@ export class TrigramSearchEngine {
                     cacheHit: false,
                 });
 
-                // --- Cache Write (never cache fuzzy_skipped, fuzzy_timeout, or cancelled queries, #Turn10) ---
+                // --- Cache Write (#Turn10, #Turn16) ---
+                // Never cache transient failures or cancelled queries:
+                // fuzzy_skipped, fuzzy_timeout, or aborted queries.
                 const skipCachePaths = ['fuzzy_skipped', 'fuzzy_timeout'];
-                const shouldCache = this.config.cacheProvider &&
-                    !skipCachePaths.includes(results.metadata?.path as string) &&
-                    !results.metadata?.aborted &&
-                    ((results.pagination.total ?? 0) > 0 || results.data.length > 0);
+                const isTransient =
+                    skipCachePaths.includes(results.metadata?.path as string) ||
+                    Boolean(results.metadata?.aborted);
 
-                if (shouldCache) {
-                    try {
-                        await this.config.cacheProvider!.set(cacheKey, results, this.config.defaultTTL);
-                    } catch (err) {
-                        this.config.logger?.warn('cache set failed', { error: String(err) });
+                if (this.config.cacheProvider && !isTransient) {
+                    const hasData = (results.pagination.total ?? 0) > 0 || results.data.length > 0;
+                    const isAuthenticMiss = results.metadata?.path === 'miss' || (!hasData && !results.metadata?.path);
+
+                    if (hasData) {
+                        try {
+                            await this.config.cacheProvider.set(cacheKey, results, this.config.defaultTTL);
+                        } catch (err) {
+                            this.config.logger?.warn('cache set failed', { error: String(err) });
+                        }
+                    } else if (isAuthenticMiss) {
+                        // Negative caching: cache authentic misses with shorter TTL (default: 60s, #Turn16)
+                        const missTTL = this.config.missTTL !== undefined ? this.config.missTTL : 60;
+                        if (missTTL > 0) {
+                            try {
+                                await this.config.cacheProvider.set(cacheKey, results, missTTL);
+                            } catch (err) {
+                                this.config.logger?.warn('cache set miss failed', { error: String(err) });
+                            }
+                        }
                     }
                 }
 
@@ -524,158 +545,139 @@ export class TrigramSearchEngine {
             let dictLookupMs: number | undefined;
             let ftsCorrectedMs: number | undefined;
 
-            // If FTS returned 0 rows, check dictionary correction first (#Turn15)
+            // If FTS returned 0 rows:
+            // 4.a: Launch ILIKE (standard) immediately, in parallel with dictionary lookup (#Turn16)
+            // Critical path: fts_first + max(ilike, dict + fts_corrected)
             if (results.data.length === 0) {
                 const isRu = language === 'ru';
                 const layoutQuery = isRu && /^[a-z0-9\s.,!?;:]+$/i.test(normalized) ? QueryProcessor.convertLayout(normalized) : null;
 
-                // 1. Look up dictionary correction (B-Tree edit-1 first: ~0.2ms)
-                let dictOutcome = await this.lookupDictionaryCorrection(normalized, options);
-                let correctedFrom = normalized;
-
-                if (!dictOutcome && layoutQuery) {
-                    dictOutcome = await this.lookupDictionaryCorrection(layoutQuery, options);
-                    if (dictOutcome) correctedFrom = layoutQuery;
+                const correctedController = new AbortController();
+                if (options.abortSignal) {
+                    options.abortSignal.addEventListener('abort', () => correctedController.abort(), { once: true });
                 }
 
-                if (dictOutcome) {
-                    dictLookupMs = dictOutcome.dictLookupMs;
-                    const correctedController = new AbortController();
-                    if (options.abortSignal) {
-                        options.abortSignal.addEventListener('abort', () => correctedController.abort(), { once: true });
+                // 1. Launch standard (ILIKE) immediately
+                const tIlikeStart = performance.now();
+                const standardPromise = this.standardSearch<T>(normalized, options).then(res => {
+                    ilikeMs = performance.now() - tIlikeStart;
+                    if (res && res.data.length > 0) {
+                        // Substring matched! Abort parallel dictionary correction search immediately
+                        correctedController.abort();
                     }
+                    return res;
+                });
 
-                    // 2. Launch ILIKE (standard) and fts_corrected in parallel (#Turn15)
-                    const tIlikeStart = performance.now();
-                    const standardPromise = this.standardSearch<T>(normalized, options).then(res => {
-                        ilikeMs = performance.now() - tIlikeStart;
-                        if (res && res.data.length > 0) {
-                            // Substring matched! Abort parallel fts_corrected immediately
-                            correctedController.abort();
-                        }
-                        return res;
-                    });
+                // 2. Launch Dictionary lookup in parallel
+                let dictOutcome: { correctedQuery: string; dictLookupMs: number; minNdoc: number } | null = null;
+                let correctedFrom = normalized;
+
+                const dictPromise = (async () => {
+                    dictOutcome = await this.lookupDictionaryCorrection(normalized, options);
+                    if (!dictOutcome && layoutQuery) {
+                        dictOutcome = await this.lookupDictionaryCorrection(layoutQuery, options);
+                        if (dictOutcome) correctedFrom = layoutQuery;
+                    }
+                    if (dictOutcome) {
+                        dictLookupMs = dictOutcome.dictLookupMs;
+                    }
+                    return dictOutcome;
+                })();
+
+                // 3. Chain fts_corrected immediately after dictionary lookup resolves
+                const ftsCorrectedPromise = dictPromise.then(async (outcome) => {
+                    if (!outcome || correctedController.signal.aborted) return null;
+
+                    // 4.b: Route by ndoc! We already know minNdoc from dictionary!
+                    let correctedOrderBy: 'recency' | 'relevance';
+                    if (options.orderBy === 'recency') {
+                        correctedOrderBy = 'recency';
+                    } else if (options.orderBy === 'relevance') {
+                        correctedOrderBy = 'relevance';
+                    } else {
+                        const thresholdN = this.config.dictionary?.frequentNdocThreshold ?? 2000;
+                        correctedOrderBy = outcome.minNdoc > thresholdN ? 'recency' : 'relevance';
+                    }
 
                     const tFtsCorrStart = performance.now();
-                    const ftsCorrectedPromise = this.ftsStrategy.search<T>(dictOutcome.correctedQuery, {
-                        ...options,
-                        abortSignal: correctedController.signal,
-                    }).then(res => {
+                    try {
+                        const res = await this.ftsStrategy.search<T>(outcome.correctedQuery, {
+                            ...options,
+                            orderBy: correctedOrderBy,
+                            abortSignal: correctedController.signal,
+                        });
                         ftsCorrectedMs = performance.now() - tFtsCorrStart;
-                        return res;
-                    }).catch(err => {
+                        return {
+                            res,
+                            correctedOrderBy,
+                            minNdoc: outcome.minNdoc,
+                            correctedQuery: outcome.correctedQuery,
+                        };
+                    } catch (err) {
                         if (isAbortError(err)) return null;
                         throw err;
-                    });
-
-                    const [standardRes, ftsCorrRes] = await Promise.all([standardPromise, ftsCorrectedPromise]);
-
-                    // Priority Rule (#Turn14, #Turn15): exact substring (standard) beats typo correction
-                    if (standardRes && standardRes.data.length > 0) {
-                        results = standardRes;
-                        path = 'standard';
-                        roundTrips = 2; // fts_first + standard
-                    } else if (ftsCorrRes && ftsCorrRes.data.length > 0) {
-                        results = ftsCorrRes;
-                        results.metadata = {
-                            ...results.metadata,
-                            correctedFrom,
-                            path: 'dictionary_fuzzy',
-                        };
-                        path = 'dictionary_fuzzy';
-                        roundTrips = 3; // fts_first + dict_lookup + fts_corrected
-                    } else {
-                        roundTrips = 2;
-                        // Both returned 0, fallback to text fuzzy / RU fallbacks
-                        const corrected = isRu && /^[a-z0-9\s.,!?;:]+$/i.test(normalized)
-                            ? QueryProcessor.convertLayout(normalized) : normalized;
-                        const transliterated = isRu ? QueryProcessor.transliterate(normalized) : normalized;
-
-                        const [fuzzyRes, layoutRes, translitRes] = await Promise.all([
-                            this.fuzzySearch<T>(normalized, options),
-                            corrected !== normalized ? this.fuzzySearch<T>(corrected, options) : null,
-                            transliterated !== normalized ? this.fuzzySearch<T>(transliterated, options) : null,
-                        ]);
-
-                        if (fuzzyRes.data.length > 0) {
-                            results = fuzzyRes;
-                            path = 'fuzzy';
-                        } else if (layoutRes && layoutRes.data.length > 0) {
-                            results = layoutRes;
-                            results.metadata = { ...results.metadata, correctedFrom: normalized };
-                            path = 'layout';
-                        } else if (translitRes && translitRes.data.length > 0) {
-                            results = translitRes;
-                            results.metadata = { ...results.metadata, transliteratedFrom: normalized };
-                            path = 'translit';
-                        } else {
-                            if (
-                                fuzzyRes.metadata?.path === 'fuzzy_timeout' ||
-                                layoutRes?.metadata?.path === 'fuzzy_timeout' ||
-                                translitRes?.metadata?.path === 'fuzzy_timeout'
-                            ) {
-                                path = 'fuzzy_timeout';
-                            } else if (
-                                fuzzyRes.metadata?.path === 'fuzzy_skipped' ||
-                                layoutRes?.metadata?.path === 'fuzzy_skipped' ||
-                                translitRes?.metadata?.path === 'fuzzy_skipped'
-                            ) {
-                                path = 'fuzzy_skipped';
-                            } else {
-                                path = 'miss';
-                            }
-                        }
                     }
+                });
+
+                // Await both standard and (dict + fts_corrected)
+                const [standardRes, ftsCorrData] = await Promise.all([standardPromise, ftsCorrectedPromise]);
+
+                // Priority Rule (#Turn14, #Turn15): exact substring (standard) beats typo correction
+                if (standardRes && standardRes.data.length > 0) {
+                    results = standardRes;
+                    path = 'standard';
+                    roundTrips = 2; // fts_first + standard
+                } else if (ftsCorrData && ftsCorrData.res && ftsCorrData.res.data.length > 0) {
+                    results = ftsCorrData.res;
+                    results.metadata = {
+                        ...results.metadata,
+                        correctedFrom,
+                        correctedQuery: ftsCorrData.correctedQuery,
+                        minNdoc: ftsCorrData.minNdoc,
+                        path: 'dictionary_fuzzy',
+                        correctedOrderBy: ftsCorrData.correctedOrderBy,
+                    };
+                    path = 'dictionary_fuzzy';
+                    roundTrips = 3; // fts_first + dict_lookup + fts_corrected
                 } else {
-                    // No dictionary correction found: run standardSearch directly
-                    const tIlikeStart = performance.now();
-                    const standardRes = await this.standardSearch<T>(normalized, options);
-                    ilikeMs = performance.now() - tIlikeStart;
+                    roundTrips = 2;
+                    // Both returned 0, fallback to text fuzzy / RU fallbacks
+                    const corrected = isRu && /^[a-z0-9\s.,!?;:]+$/i.test(normalized)
+                        ? QueryProcessor.convertLayout(normalized) : normalized;
+                    const transliterated = isRu ? QueryProcessor.transliterate(normalized) : normalized;
 
-                    if (standardRes && standardRes.data.length > 0) {
-                        results = standardRes;
-                        path = 'standard';
-                        roundTrips = 2;
+                    const [fuzzyRes, layoutRes, translitRes] = await Promise.all([
+                        this.fuzzySearch<T>(normalized, options),
+                        corrected !== normalized ? this.fuzzySearch<T>(corrected, options) : null,
+                        transliterated !== normalized ? this.fuzzySearch<T>(transliterated, options) : null,
+                    ]);
+
+                    if (fuzzyRes.data.length > 0) {
+                        results = fuzzyRes;
+                        path = 'fuzzy';
+                    } else if (layoutRes && layoutRes.data.length > 0) {
+                        results = layoutRes;
+                        results.metadata = { ...results.metadata, correctedFrom: normalized };
+                        path = 'layout';
+                    } else if (translitRes && translitRes.data.length > 0) {
+                        results = translitRes;
+                        results.metadata = { ...results.metadata, transliteratedFrom: normalized };
+                        path = 'translit';
                     } else {
-                        roundTrips = 2;
-                        // Fallback to text fuzzy / RU fallbacks
-                        const corrected = isRu && /^[a-z0-9\s.,!?;:]+$/i.test(normalized)
-                            ? QueryProcessor.convertLayout(normalized) : normalized;
-                        const transliterated = isRu ? QueryProcessor.transliterate(normalized) : normalized;
-
-                        const [fuzzyRes, layoutRes, translitRes] = await Promise.all([
-                            this.fuzzySearch<T>(normalized, options),
-                            corrected !== normalized ? this.fuzzySearch<T>(corrected, options) : null,
-                            transliterated !== normalized ? this.fuzzySearch<T>(transliterated, options) : null,
-                        ]);
-
-                        if (fuzzyRes.data.length > 0) {
-                            results = fuzzyRes;
-                            path = 'fuzzy';
-                        } else if (layoutRes && layoutRes.data.length > 0) {
-                            results = layoutRes;
-                            results.metadata = { ...results.metadata, correctedFrom: normalized };
-                            path = 'layout';
-                        } else if (translitRes && translitRes.data.length > 0) {
-                            results = translitRes;
-                            results.metadata = { ...results.metadata, transliteratedFrom: normalized };
-                            path = 'translit';
+                        if (
+                            fuzzyRes.metadata?.path === 'fuzzy_timeout' ||
+                            layoutRes?.metadata?.path === 'fuzzy_timeout' ||
+                            translitRes?.metadata?.path === 'fuzzy_timeout'
+                        ) {
+                            path = 'fuzzy_timeout';
+                        } else if (
+                            fuzzyRes.metadata?.path === 'fuzzy_skipped' ||
+                            layoutRes?.metadata?.path === 'fuzzy_skipped' ||
+                            translitRes?.metadata?.path === 'fuzzy_skipped'
+                        ) {
+                            path = 'fuzzy_skipped';
                         } else {
-                            if (
-                                fuzzyRes.metadata?.path === 'fuzzy_timeout' ||
-                                layoutRes?.metadata?.path === 'fuzzy_timeout' ||
-                                translitRes?.metadata?.path === 'fuzzy_timeout'
-                            ) {
-                                path = 'fuzzy_timeout';
-                            } else if (
-                                fuzzyRes.metadata?.path === 'fuzzy_skipped' ||
-                                layoutRes?.metadata?.path === 'fuzzy_skipped' ||
-                                translitRes?.metadata?.path === 'fuzzy_skipped'
-                            ) {
-                                path = 'fuzzy_skipped';
-                            } else {
-                                path = 'miss';
-                            }
+                            path = 'miss';
                         }
                     }
                 }
@@ -901,7 +903,7 @@ export class TrigramSearchEngine {
     private async lookupDictionaryCorrection(
         query: string,
         options: SearchOptions,
-    ): Promise<{ correctedQuery: string; dictLookupMs: number } | null> {
+    ): Promise<{ correctedQuery: string; dictLookupMs: number; minNdoc: number } | null> {
         if (!this.config.dictionary) return null;
 
         const dict = this.config.dictionary;
@@ -1003,6 +1005,7 @@ export class TrigramSearchEngine {
                             return b.sim - a.sim;
                         });
                         const best = ginCandidates[0].word;
+                        dictMap.set(best.toLowerCase(), Number(ginCandidates[0].ndoc));
                         if (best !== tok) hasCorrection = true;
                         finalTokens.push(best);
                         continue;
@@ -1019,7 +1022,8 @@ export class TrigramSearchEngine {
             const correctedQuery = finalTokens.join(' ');
             if (correctedQuery === query) return null;
 
-            return { correctedQuery, dictLookupMs };
+            const minNdocFound = Math.min(...finalTokens.map(t => dictMap.get(t.toLowerCase()) ?? 0));
+            return { correctedQuery, dictLookupMs, minNdoc: minNdocFound };
         } catch (err) {
             if (isAbortError(err)) throw err;
             this.config.logger?.warn('dictionary lookup failed', { error: String(err) });
@@ -1036,8 +1040,13 @@ export class TrigramSearchEngine {
     ): Promise<SearchResult<T> | null> {
         const outcome = await this.lookupDictionaryCorrection(query, options);
         if (!outcome) return null;
+        const thresholdN = this.config.dictionary?.frequentNdocThreshold ?? 2000;
+        const correctedOrderBy = options.orderBy ?? (outcome.minNdoc > thresholdN ? 'recency' : 'relevance');
         const tCorrected0 = performance.now();
-        const ftsRes = await this.ftsStrategy.search<T>(outcome.correctedQuery, options);
+        const ftsRes = await this.ftsStrategy.search<T>(outcome.correctedQuery, {
+            ...options,
+            orderBy: correctedOrderBy,
+        });
         const ftsCorrectedMs = performance.now() - tCorrected0;
         if (ftsRes.data.length > 0) {
             ftsRes.metadata = {
