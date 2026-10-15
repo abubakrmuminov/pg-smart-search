@@ -25,7 +25,7 @@
     "init": "ts-node src/cli/init.ts",
     "dict:create": "ts-node src/cli/dict.ts",
     "bench": "ts-node src/cli/bench.ts",
-    "bench:real": "ts-node src/cli/bench-real.ts",
+    "bench:real": "node dist/cli/bench-real.js",
     "bench:explain": "ts-node src/cli/bench-explain.ts",
     "bench:scalability": "ts-node src/cli/bench-scalability.ts",
     "db:seed": "ts-node src/cli/seed.ts",

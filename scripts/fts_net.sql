@@ -1,0 +1,10 @@
+SELECT id, text, ts_rank(search_vector, websearch_to_tsquery('english', 'court'), 32) as relevance FROM hadiths WHERE search_vector @@ websearch_to_tsquery('english', 'court') ORDER BY relevance DESC LIMIT 20;
+SELECT id, text, ts_rank(search_vector, websearch_to_tsquery('english', 'police'), 32) as relevance FROM hadiths WHERE search_vector @@ websearch_to_tsquery('english', 'police') ORDER BY relevance DESC LIMIT 20;
+SELECT id, text, ts_rank(search_vector, websearch_to_tsquery('english', 'government'), 32) as relevance FROM hadiths WHERE search_vector @@ websearch_to_tsquery('english', 'government') ORDER BY relevance DESC LIMIT 20;
+SELECT id, text, ts_rank(search_vector, websearch_to_tsquery('english', 'minister'), 32) as relevance FROM hadiths WHERE search_vector @@ websearch_to_tsquery('english', 'minister') ORDER BY relevance DESC LIMIT 20;
+SELECT id, text, ts_rank(search_vector, websearch_to_tsquery('english', 'hospital'), 32) as relevance FROM hadiths WHERE search_vector @@ websearch_to_tsquery('english', 'hospital') ORDER BY relevance DESC LIMIT 20;
+SELECT id, text, ts_rank(search_vector, websearch_to_tsquery('english', 'council'), 32) as relevance FROM hadiths WHERE search_vector @@ websearch_to_tsquery('english', 'council') ORDER BY relevance DESC LIMIT 20;
+SELECT id, text, ts_rank(search_vector, websearch_to_tsquery('english', 'election'), 32) as relevance FROM hadiths WHERE search_vector @@ websearch_to_tsquery('english', 'election') ORDER BY relevance DESC LIMIT 20;
+SELECT id, text, ts_rank(search_vector, websearch_to_tsquery('english', 'australia'), 32) as relevance FROM hadiths WHERE search_vector @@ websearch_to_tsquery('english', 'australia') ORDER BY relevance DESC LIMIT 20;
+SELECT id, text, ts_rank(search_vector, websearch_to_tsquery('english', 'water'), 32) as relevance FROM hadiths WHERE search_vector @@ websearch_to_tsquery('english', 'water') ORDER BY relevance DESC LIMIT 20;
+SELECT id, text, ts_rank(search_vector, websearch_to_tsquery('english', 'security'), 32) as relevance FROM hadiths WHERE search_vector @@ websearch_to_tsquery('english', 'security') ORDER BY relevance DESC LIMIT 20;
