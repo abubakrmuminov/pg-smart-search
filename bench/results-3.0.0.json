@@ -1,7 +1,8 @@
 {
-  "timestamp": "2026-10-14T17:12:55.434Z",
+  "timestamp": "2026-10-15T17:50:47.900Z",
   "datasetSize": 1000000,
-  "iterations": 300,
+  "durationSec": 30,
+  "warmupSec": 5,
   "concurrencyLevels": [
     1,
     8,
@@ -11,553 +12,688 @@
   "poolMax": 80,
   "cold": {
     "1": {
-      "avg": 25.45,
-      "p50": 19.93,
-      "p90": 44.68,
-      "p95": 61.76,
-      "p99": 169.83,
-      "throughput": 39,
+      "queriesExecuted": 2272,
+      "avg": 13.2,
+      "p50": 12.02,
+      "p90": 20.81,
+      "p95": 26.28,
+      "p99": 48.45,
+      "throughput": 76,
+      "cpuMsPerQuery": 4.052,
+      "eventLoopDelay": {
+        "min": 9.09,
+        "p50": 10.26,
+        "p95": 11.21,
+        "p99": 11.72,
+        "max": 45.22,
+        "mean": 10.31
+      },
+      "poolStats": {
+        "avgTotal": 2,
+        "avgIdle": 0.7,
+        "avgWaiting": 0,
+        "maxWaiting": 0
+      },
+      "dbActivity": {
+        "avgActiveBackends": 0.9,
+        "maxActiveBackends": 2
+      },
       "categories": {
         "typo": {
-          "count": 75,
-          "p50": 21.9,
-          "p95": 89.8,
-          "p99": 157.1,
-          "rps": 9.8
+          "count": 565,
+          "p50": 12.5,
+          "p95": 30.9,
+          "p99": 64.2,
+          "rps": 18.8
         },
         "miss": {
-          "count": 75,
-          "p50": 19.6,
-          "p95": 25.3,
-          "p99": 30,
-          "rps": 9.8
+          "count": 575,
+          "p50": 13.6,
+          "p95": 20.6,
+          "p99": 27.9,
+          "rps": 19.2
         },
         "substring": {
-          "count": 75,
-          "p50": 28.5,
-          "p95": 73,
-          "p99": 119.9,
-          "rps": 9.8
+          "count": 572,
+          "p50": 11.1,
+          "p95": 28.8,
+          "p99": 67.9,
+          "rps": 19.1
         },
         "exact": {
-          "count": 75,
-          "p50": 7.9,
-          "p95": 53.4,
-          "p99": 186,
-          "rps": 9.8
+          "count": 560,
+          "p50": 5.2,
+          "p95": 23.5,
+          "p99": 30.5,
+          "rps": 18.7
         }
       },
       "paths": {
         "dictionary_fuzzy": {
-          "count": 72,
-          "p50": 22,
-          "p95": 90.7,
-          "p99": 161.1,
-          "rps": 9.4
-        },
-        "miss": {
-          "count": 75,
-          "p50": 19.6,
-          "p95": 25.3,
-          "p99": 30,
-          "rps": 9.8
-        },
-        "standard": {
-          "count": 63,
-          "p50": 30.2,
-          "p95": 70.7,
-          "p99": 133,
-          "rps": 8.2
+          "count": 469,
+          "p50": 13,
+          "p95": 28.1,
+          "p99": 48.7,
+          "rps": 15.6
         },
         "fts_relevance": {
-          "count": 83,
-          "p50": 6.1,
-          "p95": 36.2,
-          "p99": 180.9,
-          "rps": 10.9
+          "count": 722,
+          "p50": 4.3,
+          "p95": 17.7,
+          "p99": 25.3,
+          "rps": 24.1
+        },
+        "miss": {
+          "count": 581,
+          "p50": 13.6,
+          "p95": 21.3,
+          "p99": 30.4,
+          "rps": 19.4
+        },
+        "standard": {
+          "count": 456,
+          "p50": 12.4,
+          "p95": 30.2,
+          "p99": 186,
+          "rps": 15.2
         },
         "fts_recency": {
-          "count": 7,
-          "p50": 22.5,
-          "p95": 76.8,
-          "p99": 82,
-          "rps": 0.9
+          "count": 33,
+          "p50": 15.7,
+          "p95": 58.1,
+          "p99": 95.7,
+          "rps": 1.1
+        },
+        "fuzzy": {
+          "count": 11,
+          "p50": 60.7,
+          "p95": 103.9,
+          "p99": 119.6,
+          "rps": 0.4
         }
       },
       "matrix": {
         "exact": {
           "dictionary_fuzzy": 0,
-          "fts_recency": 5,
-          "fts_relevance": 70,
+          "fts_recency": 33,
+          "fts_relevance": 527,
+          "fuzzy": 0,
           "miss": 0,
           "standard": 0
         },
         "substring": {
           "dictionary_fuzzy": 0,
-          "fts_recency": 1,
-          "fts_relevance": 11,
+          "fts_recency": 0,
+          "fts_relevance": 122,
+          "fuzzy": 0,
           "miss": 0,
-          "standard": 63
+          "standard": 450
         },
         "typo": {
-          "dictionary_fuzzy": 72,
-          "fts_recency": 1,
-          "fts_relevance": 2,
-          "miss": 0,
-          "standard": 0
+          "dictionary_fuzzy": 469,
+          "fts_recency": 0,
+          "fts_relevance": 73,
+          "fuzzy": 11,
+          "miss": 6,
+          "standard": 6
         },
         "miss": {
           "dictionary_fuzzy": 0,
           "fts_recency": 0,
           "fts_relevance": 0,
-          "miss": 75,
+          "fuzzy": 0,
+          "miss": 575,
           "standard": 0
         }
       },
       "stages": {
         "total": {
-          "count": 72,
-          "p50": 20.03,
-          "p95": 88.96,
-          "avg": 30.47
+          "count": 469,
+          "p50": 11.43,
+          "p95": 26.28,
+          "avg": 13.89
         },
         "fts_first": {
-          "count": 72,
-          "p50": 2.41,
-          "p95": 3.24,
-          "avg": 2.54
+          "count": 469,
+          "p50": 1.38,
+          "p95": 2.49,
+          "avg": 1.53
         },
         "dict_lookup": {
-          "count": 72,
-          "p50": 6.17,
-          "p95": 8.51,
-          "avg": 6.34
+          "count": 469,
+          "p50": 5.48,
+          "p95": 8.02,
+          "avg": 5.7
         },
         "ilike": {
-          "count": 72,
-          "p50": 9.01,
-          "p95": 27.13,
-          "avg": 11.71
+          "count": 469,
+          "p50": 3.26,
+          "p95": 11.83,
+          "avg": 4.46
         },
         "fts_corrected": {
-          "count": 72,
-          "p50": 5.13,
-          "p95": 80.71,
-          "avg": 16.61
+          "count": 469,
+          "p50": 3.97,
+          "p95": 18.11,
+          "avg": 6.35
         }
       },
       "docker": "N/A"
     },
     "8": {
-      "avg": 28.52,
-      "p50": 26.25,
-      "p90": 45.68,
-      "p95": 54.87,
-      "p99": 83.33,
-      "throughput": 278,
+      "queriesExecuted": 8743,
+      "avg": 27.49,
+      "p50": 25.13,
+      "p90": 42.99,
+      "p95": 51.7,
+      "p99": 87.82,
+      "throughput": 288,
+      "cpuMsPerQuery": 3.489,
+      "eventLoopDelay": {
+        "min": 7.57,
+        "p50": 11.29,
+        "p95": 16.06,
+        "p99": 19.42,
+        "max": 36.8,
+        "mean": 11.84
+      },
+      "poolStats": {
+        "avgTotal": 14.8,
+        "avgIdle": 5.3,
+        "avgWaiting": 0,
+        "maxWaiting": 0
+      },
+      "dbActivity": {
+        "avgActiveBackends": 4.2,
+        "maxActiveBackends": 9
+      },
       "categories": {
+        "typo": {
+          "count": 2184,
+          "p50": 27.4,
+          "p95": 60.4,
+          "p99": 101.3,
+          "rps": 71.9
+        },
         "substring": {
-          "count": 75,
-          "p50": 31.6,
-          "p95": 69.9,
-          "p99": 145.1,
-          "rps": 69.5
+          "count": 2184,
+          "p50": 24.3,
+          "p95": 51.4,
+          "p99": 168.2,
+          "rps": 71.9
         },
         "miss": {
-          "count": 75,
-          "p50": 29.5,
-          "p95": 50.8,
-          "p99": 70.7,
-          "rps": 69.5
-        },
-        "typo": {
-          "count": 75,
-          "p50": 24.4,
-          "p95": 61.7,
-          "p99": 103.6,
-          "rps": 69.5
+          "count": 2193,
+          "p50": 30,
+          "p95": 52.4,
+          "p99": 85,
+          "rps": 72.2
         },
         "exact": {
-          "count": 75,
-          "p50": 11.5,
-          "p95": 45,
-          "p99": 50.7,
-          "rps": 69.5
+          "count": 2182,
+          "p50": 12.7,
+          "p95": 40.5,
+          "p99": 56.5,
+          "rps": 71.9
         }
       },
       "paths": {
         "fts_relevance": {
-          "count": 83,
-          "p50": 10.5,
-          "p95": 34.3,
-          "p99": 50.3,
-          "rps": 76.9
-        },
-        "miss": {
-          "count": 75,
-          "p50": 29.5,
-          "p95": 50.8,
-          "p99": 70.7,
-          "rps": 69.5
+          "count": 2796,
+          "p50": 11,
+          "p95": 33,
+          "p99": 47.6,
+          "rps": 92.1
         },
         "dictionary_fuzzy": {
-          "count": 72,
-          "p50": 24.7,
-          "p95": 62.3,
-          "p99": 105,
-          "rps": 66.7
+          "count": 1813,
+          "p50": 28.6,
+          "p95": 56,
+          "p99": 82.8,
+          "rps": 59.7
         },
         "standard": {
-          "count": 63,
-          "p50": 33.9,
-          "p95": 72.4,
-          "p99": 173.6,
-          "rps": 58.4
+          "count": 1746,
+          "p50": 27.4,
+          "p95": 54.6,
+          "p99": 488.9,
+          "rps": 57.5
+        },
+        "miss": {
+          "count": 2215,
+          "p50": 30.1,
+          "p95": 53.5,
+          "p99": 85.3,
+          "rps": 73
         },
         "fts_recency": {
-          "count": 7,
-          "p50": 27.2,
-          "p95": 48,
-          "p99": 48.9,
-          "rps": 6.5
+          "count": 130,
+          "p50": 28.2,
+          "p95": 65.9,
+          "p99": 97.2,
+          "rps": 4.3
+        },
+        "fuzzy": {
+          "count": 43,
+          "p50": 87.8,
+          "p95": 118.6,
+          "p99": 137.3,
+          "rps": 1.4
         }
       },
       "matrix": {
         "exact": {
           "dictionary_fuzzy": 0,
-          "fts_recency": 5,
-          "fts_relevance": 70,
+          "fts_recency": 130,
+          "fts_relevance": 2052,
+          "fuzzy": 0,
           "miss": 0,
           "standard": 0
         },
         "substring": {
           "dictionary_fuzzy": 0,
-          "fts_recency": 1,
-          "fts_relevance": 11,
+          "fts_recency": 0,
+          "fts_relevance": 460,
+          "fuzzy": 0,
           "miss": 0,
-          "standard": 63
+          "standard": 1724
         },
         "typo": {
-          "dictionary_fuzzy": 72,
-          "fts_recency": 1,
-          "fts_relevance": 2,
-          "miss": 0,
-          "standard": 0
+          "dictionary_fuzzy": 1813,
+          "fts_recency": 0,
+          "fts_relevance": 284,
+          "fuzzy": 43,
+          "miss": 22,
+          "standard": 22
         },
         "miss": {
           "dictionary_fuzzy": 0,
           "fts_recency": 0,
           "fts_relevance": 0,
-          "miss": 75,
+          "fuzzy": 0,
+          "miss": 2193,
           "standard": 0
         }
       },
       "stages": {
         "total": {
-          "count": 72,
-          "p50": 20.81,
-          "p95": 55.92,
-          "avg": 26.68
+          "count": 1813,
+          "p50": 24.01,
+          "p95": 48.98,
+          "avg": 27.02
         },
         "fts_first": {
-          "count": 72,
-          "p50": 3,
-          "p95": 6.29,
-          "avg": 3.57
+          "count": 1813,
+          "p50": 3.25,
+          "p95": 8.42,
+          "avg": 3.92
         },
         "dict_lookup": {
-          "count": 72,
-          "p50": 8.01,
-          "p95": 11.29,
-          "avg": 8.48
+          "count": 1813,
+          "p50": 10.45,
+          "p95": 17.9,
+          "avg": 11.2
         },
         "ilike": {
-          "count": 72,
-          "p50": 6.8,
-          "p95": 14.48,
-          "avg": 7.63
+          "count": 1813,
+          "p50": 6.44,
+          "p95": 19.12,
+          "avg": 8.11
         },
         "fts_corrected": {
-          "count": 72,
-          "p50": 7.42,
-          "p95": 44.16,
-          "avg": 13.64
+          "count": 1813,
+          "p50": 8.97,
+          "p95": 30.15,
+          "avg": 11.67
         }
       },
       "docker": "N/A"
     },
     "32": {
-      "avg": 121.4,
-      "p50": 111.44,
-      "p90": 181.43,
-      "p95": 221.42,
-      "p99": 429.59,
-      "throughput": 257,
+      "queriesExecuted": 8594,
+      "avg": 112.01,
+      "p50": 107.95,
+      "p90": 176.75,
+      "p95": 204.69,
+      "p99": 268.72,
+      "throughput": 285,
+      "cpuMsPerQuery": 3.509,
+      "eventLoopDelay": {
+        "min": 14.71,
+        "p50": 25.77,
+        "p95": 44.24,
+        "p99": 58.16,
+        "max": 88.8,
+        "mean": 27.89
+      },
+      "poolStats": {
+        "avgTotal": 52.7,
+        "avgIdle": 14.2,
+        "avgWaiting": 0,
+        "maxWaiting": 0
+      },
+      "dbActivity": {
+        "avgActiveBackends": 3.3,
+        "maxActiveBackends": 9
+      },
       "categories": {
+        "typo": {
+          "count": 2145,
+          "p50": 115.5,
+          "p95": 211.3,
+          "p99": 276.9,
+          "rps": 71.2
+        },
         "exact": {
-          "count": 75,
-          "p50": 55.9,
-          "p95": 111.2,
-          "p99": 120.3,
-          "rps": 64.2
+          "count": 2138,
+          "p50": 54.2,
+          "p95": 111.3,
+          "p99": 148.2,
+          "rps": 71
         },
         "substring": {
-          "count": 75,
-          "p50": 125.9,
-          "p95": 202.3,
-          "p99": 409.8,
-          "rps": 64.2
-        },
-        "typo": {
-          "count": 75,
-          "p50": 109.3,
-          "p95": 416.4,
-          "p99": 452.9,
-          "rps": 64.2
+          "count": 2151,
+          "p50": 104.8,
+          "p95": 190.4,
+          "p99": 325.7,
+          "rps": 71.4
         },
         "miss": {
-          "count": 75,
-          "p50": 148.4,
-          "p95": 216.7,
-          "p99": 241.5,
-          "rps": 64.2
+          "count": 2160,
+          "p50": 142.3,
+          "p95": 232.8,
+          "p99": 275.2,
+          "rps": 71.7
         }
       },
       "paths": {
         "fts_relevance": {
-          "count": 83,
-          "p50": 53.1,
-          "p95": 110.8,
-          "p99": 118.6,
-          "rps": 71.1
+          "count": 2740,
+          "p50": 52.3,
+          "p95": 104.7,
+          "p99": 142.4,
+          "rps": 90.9
         },
         "standard": {
-          "count": 63,
-          "p50": 136.4,
-          "p95": 218.4,
-          "p99": 409.8,
-          "rps": 54
-        },
-        "dictionary_fuzzy": {
-          "count": 72,
-          "p50": 110.4,
-          "p95": 419.2,
-          "p99": 453.5,
-          "rps": 61.7
-        },
-        "miss": {
-          "count": 75,
-          "p50": 148.4,
-          "p95": 216.7,
-          "p99": 241.5,
-          "rps": 64.2
+          "count": 1723,
+          "p50": 114.3,
+          "p95": 201.6,
+          "p99": 572.8,
+          "rps": 57.2
         },
         "fts_recency": {
-          "count": 7,
-          "p50": 77.2,
-          "p95": 104.7,
-          "p99": 105.4,
-          "rps": 6
+          "count": 128,
+          "p50": 83.2,
+          "p95": 138.7,
+          "p99": 170.2,
+          "rps": 4.2
+        },
+        "dictionary_fuzzy": {
+          "count": 1778,
+          "p50": 120.5,
+          "p95": 204.5,
+          "p99": 251.1,
+          "rps": 59
+        },
+        "miss": {
+          "count": 2182,
+          "p50": 142.7,
+          "p95": 233.3,
+          "p99": 276,
+          "rps": 72.4
+        },
+        "fuzzy": {
+          "count": 43,
+          "p50": 240.8,
+          "p95": 302.9,
+          "p99": 411.7,
+          "rps": 1.4
         }
       },
       "matrix": {
         "exact": {
           "dictionary_fuzzy": 0,
-          "fts_recency": 5,
-          "fts_relevance": 70,
+          "fts_recency": 128,
+          "fts_relevance": 2010,
+          "fuzzy": 0,
           "miss": 0,
           "standard": 0
         },
         "substring": {
           "dictionary_fuzzy": 0,
-          "fts_recency": 1,
-          "fts_relevance": 11,
+          "fts_recency": 0,
+          "fts_relevance": 450,
+          "fuzzy": 0,
           "miss": 0,
-          "standard": 63
+          "standard": 1701
         },
         "typo": {
-          "dictionary_fuzzy": 72,
-          "fts_recency": 1,
-          "fts_relevance": 2,
-          "miss": 0,
-          "standard": 0
+          "dictionary_fuzzy": 1778,
+          "fts_recency": 0,
+          "fts_relevance": 280,
+          "fuzzy": 43,
+          "miss": 22,
+          "standard": 22
         },
         "miss": {
           "dictionary_fuzzy": 0,
           "fts_recency": 0,
           "fts_relevance": 0,
-          "miss": 75,
+          "fuzzy": 0,
+          "miss": 2160,
           "standard": 0
         }
       },
       "stages": {
         "total": {
-          "count": 72,
-          "p50": 86,
-          "p95": 376.59,
-          "avg": 121
+          "count": 1778,
+          "p50": 94.93,
+          "p95": 165.29,
+          "avg": 100.98
         },
         "fts_first": {
-          "count": 72,
-          "p50": 23.32,
-          "p95": 49.92,
-          "avg": 24.09
+          "count": 1778,
+          "p50": 24.17,
+          "p95": 44.43,
+          "avg": 26.47
         },
         "dict_lookup": {
-          "count": 72,
-          "p50": 25.29,
-          "p95": 46.82,
-          "avg": 27.48
+          "count": 1778,
+          "p50": 31.38,
+          "p95": 63.87,
+          "avg": 35.03
         },
         "ilike": {
-          "count": 72,
-          "p50": 22.71,
-          "p95": 48.05,
-          "avg": 26.53
+          "count": 1778,
+          "p50": 26.41,
+          "p95": 55.28,
+          "avg": 30.09
         },
         "fts_corrected": {
-          "count": 72,
-          "p50": 31.84,
-          "p95": 330.72,
-          "avg": 67.7
+          "count": 1778,
+          "p50": 32.98,
+          "p95": 76.58,
+          "avg": 39.05
         }
       },
       "docker": "N/A"
     },
     "64": {
-      "avg": 245.44,
-      "p50": 231.52,
-      "p90": 371.33,
-      "p95": 659.2,
-      "p99": 771.32,
-      "throughput": 241,
+      "queriesExecuted": 10464,
+      "avg": 183.88,
+      "p50": 183.76,
+      "p90": 279.98,
+      "p95": 314.02,
+      "p99": 396.06,
+      "throughput": 347,
+      "cpuMsPerQuery": 3.062,
+      "eventLoopDelay": {
+        "min": 9.64,
+        "p50": 46.17,
+        "p95": 70.52,
+        "p99": 83.03,
+        "max": 137.23,
+        "mean": 48.09
+      },
+      "poolStats": {
+        "avgTotal": 80,
+        "avgIdle": 4.4,
+        "avgWaiting": 0.2,
+        "maxWaiting": 3
+      },
+      "dbActivity": {
+        "avgActiveBackends": 3.3,
+        "maxActiveBackends": 8
+      },
       "categories": {
-        "substring": {
-          "count": 75,
-          "p50": 251.4,
-          "p95": 767.4,
-          "p99": 781.4,
-          "rps": 60.1
+        "typo": {
+          "count": 2614,
+          "p50": 188.6,
+          "p95": 305.5,
+          "p99": 378.8,
+          "rps": 86.6
         },
         "exact": {
-          "count": 75,
-          "p50": 95.7,
-          "p95": 197.5,
-          "p99": 240.5,
-          "rps": 60.1
+          "count": 2611,
+          "p50": 93.5,
+          "p95": 158.7,
+          "p99": 203.2,
+          "rps": 86.5
         },
-        "typo": {
-          "count": 75,
-          "p50": 237.7,
-          "p95": 765.6,
-          "p99": 814.7,
-          "rps": 60.1
+        "substring": {
+          "count": 2615,
+          "p50": 178.2,
+          "p95": 290.5,
+          "p99": 483.2,
+          "rps": 86.6
         },
         "miss": {
-          "count": 75,
-          "p50": 299.9,
-          "p95": 421.2,
-          "p99": 451.7,
-          "rps": 60.1
+          "count": 2624,
+          "p50": 243,
+          "p95": 354.3,
+          "p99": 416.1,
+          "rps": 86.9
         }
       },
       "paths": {
         "fts_relevance": {
-          "count": 83,
+          "count": 3342,
           "p50": 92.7,
-          "p95": 197.3,
-          "p99": 240.4,
-          "rps": 66.6
-        },
-        "fts_recency": {
-          "count": 7,
-          "p50": 143.5,
-          "p95": 188.9,
-          "p99": 193.9,
-          "rps": 5.6
-        },
-        "dictionary_fuzzy": {
-          "count": 72,
-          "p50": 238.3,
-          "p95": 766.1,
-          "p99": 814.8,
-          "rps": 57.7
+          "p95": 150.6,
+          "p99": 193.5,
+          "rps": 110.7
         },
         "standard": {
-          "count": 63,
-          "p50": 262.6,
-          "p95": 768.1,
-          "p99": 786.3,
-          "rps": 50.5
+          "count": 2093,
+          "p50": 190,
+          "p95": 300.6,
+          "p99": 578.9,
+          "rps": 69.3
+        },
+        "fts_recency": {
+          "count": 158,
+          "p50": 111.4,
+          "p95": 192.1,
+          "p99": 227.7,
+          "rps": 5.2
+        },
+        "dictionary_fuzzy": {
+          "count": 2169,
+          "p50": 195.3,
+          "p95": 297,
+          "p99": 365.7,
+          "rps": 71.9
         },
         "miss": {
-          "count": 75,
-          "p50": 299.9,
-          "p95": 421.2,
-          "p99": 451.7,
-          "rps": 60.1
+          "count": 2483,
+          "p50": 245.5,
+          "p95": 358.6,
+          "p99": 417,
+          "rps": 82.3
+        },
+        "fuzzy_skipped": {
+          "count": 169,
+          "p50": 209.6,
+          "p95": 273.7,
+          "p99": 326,
+          "rps": 5.6
+        },
+        "fuzzy": {
+          "count": 50,
+          "p50": 349.1,
+          "p95": 473.9,
+          "p99": 540.9,
+          "rps": 1.7
         }
       },
       "matrix": {
         "exact": {
           "dictionary_fuzzy": 0,
-          "fts_recency": 5,
-          "fts_relevance": 70,
+          "fts_recency": 158,
+          "fts_relevance": 2453,
+          "fuzzy": 0,
+          "fuzzy_skipped": 0,
           "miss": 0,
           "standard": 0
         },
         "substring": {
           "dictionary_fuzzy": 0,
-          "fts_recency": 1,
-          "fts_relevance": 11,
+          "fts_recency": 0,
+          "fts_relevance": 549,
+          "fuzzy": 0,
+          "fuzzy_skipped": 0,
           "miss": 0,
-          "standard": 63
+          "standard": 2066
         },
         "typo": {
-          "dictionary_fuzzy": 72,
-          "fts_recency": 1,
-          "fts_relevance": 2,
-          "miss": 0,
-          "standard": 0
+          "dictionary_fuzzy": 2169,
+          "fts_recency": 0,
+          "fts_relevance": 340,
+          "fuzzy": 50,
+          "fuzzy_skipped": 5,
+          "miss": 23,
+          "standard": 27
         },
         "miss": {
           "dictionary_fuzzy": 0,
           "fts_recency": 0,
           "fts_relevance": 0,
-          "miss": 75,
+          "fuzzy": 0,
+          "fuzzy_skipped": 164,
+          "miss": 2460,
           "standard": 0
         }
       },
       "stages": {
         "total": {
-          "count": 72,
-          "p50": 175.82,
-          "p95": 724.83,
-          "avg": 247.75
+          "count": 2169,
+          "p50": 145.99,
+          "p95": 243.87,
+          "avg": 160.92
         },
         "fts_first": {
-          "count": 72,
-          "p50": 47.03,
-          "p95": 83.55,
-          "avg": 48.61
+          "count": 2169,
+          "p50": 44.55,
+          "p95": 67.51,
+          "avg": 46.87
         },
         "dict_lookup": {
-          "count": 72,
-          "p50": 51.42,
-          "p95": 99.56,
-          "avg": 57.99
+          "count": 2169,
+          "p50": 47.58,
+          "p95": 96.98,
+          "avg": 54.41
         },
         "ilike": {
-          "count": 72,
-          "p50": 48,
-          "p95": 93.38,
-          "avg": 53.62
+          "count": 2169,
+          "p50": 46.46,
+          "p95": 75.17,
+          "avg": 49.71
         },
         "fts_corrected": {
-          "count": 72,
-          "p50": 62.58,
-          "p95": 607.83,
-          "avg": 136.37
+          "count": 2169,
+          "p50": 49.12,
+          "p95": 106.7,
+          "avg": 59.31
         }
       },
       "docker": "N/A"
@@ -565,184 +701,334 @@
   },
   "hot": {
     "1": {
-      "avg": 3.884,
-      "p50": 0.131,
-      "p90": 15.032,
-      "p95": 16.39,
-      "p99": 17.827,
-      "throughput": 257,
+      "queriesExecuted": 388045,
+      "avg": 0.075,
+      "p50": 0.066,
+      "p90": 0.12,
+      "p95": 0.152,
+      "p99": 0.31,
+      "throughput": 12935,
+      "cpuMsPerQuery": 0.084,
+      "eventLoopDelay": {
+        "min": 9223372036854.78,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0,
+        "max": 0,
+        "mean": null
+      },
       "paths": {
         "dictionary_fuzzy": {
-          "count": 72,
+          "count": 80519,
           "p50": 0.1,
           "p95": 0.2,
-          "p99": 0.3,
-          "rps": 61.7
-        },
-        "miss": {
-          "count": 75,
-          "p50": 14.7,
-          "p95": 17.8,
-          "p99": 20.1,
-          "rps": 64.3
-        },
-        "standard": {
-          "count": 63,
-          "p50": 0.1,
-          "p95": 0.2,
-          "p99": 0.3,
-          "rps": 54
+          "p99": 0.4,
+          "rps": 2683.9
         },
         "fts_relevance": {
-          "count": 83,
-          "p50": 0.1,
-          "p95": 0.3,
-          "p99": 0.4,
-          "rps": 71.2
-        },
-        "fts_recency": {
-          "count": 7,
+          "count": 124170,
           "p50": 0.1,
           "p95": 0.2,
+          "p99": 0.3,
+          "rps": 4139
+        },
+        "miss": {
+          "count": 97988,
+          "p50": 0,
+          "p95": 0.1,
           "p99": 0.2,
-          "rps": 6
+          "rps": 3266.2
+        },
+        "standard": {
+          "count": 77606,
+          "p50": 0.1,
+          "p95": 0.2,
+          "p99": 0.3,
+          "rps": 2586.8
+        },
+        "fts_recency": {
+          "count": 5822,
+          "p50": 0.1,
+          "p95": 0.2,
+          "p99": 0.4,
+          "rps": 194.1
+        },
+        "fuzzy": {
+          "count": 1940,
+          "p50": 0.1,
+          "p95": 0.1,
+          "p99": 0.2,
+          "rps": 64.7
         }
       }
     },
     "8": {
-      "avg": 7.514,
-      "p50": 0.144,
-      "p90": 29.978,
-      "p95": 33.694,
-      "p99": 41.634,
-      "throughput": 1036,
+      "queriesExecuted": 386973,
+      "avg": 0.617,
+      "p50": 0.503,
+      "p90": 0.929,
+      "p95": 1.175,
+      "p99": 2.477,
+      "throughput": 12899,
+      "cpuMsPerQuery": 0.087,
+      "eventLoopDelay": {
+        "min": 9223372036854.78,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0,
+        "max": 0,
+        "mean": null
+      },
       "paths": {
         "dictionary_fuzzy": {
-          "count": 72,
-          "p50": 0.1,
-          "p95": 0.4,
-          "p99": 0.6,
-          "rps": 248.5
-        },
-        "standard": {
-          "count": 63,
-          "p50": 0.1,
-          "p95": 0.4,
-          "p99": 0.6,
-          "rps": 217.5
+          "count": 80293,
+          "p50": 0.5,
+          "p95": 1.2,
+          "p99": 2.6,
+          "rps": 2676.4
         },
         "fts_relevance": {
-          "count": 83,
-          "p50": 0.1,
-          "p95": 0.4,
-          "p99": 0.5,
-          "rps": 286.5
+          "count": 123823,
+          "p50": 0.5,
+          "p95": 1.2,
+          "p99": 2.5,
+          "rps": 4127.4
         },
         "miss": {
-          "count": 75,
-          "p50": 29.2,
-          "p95": 41.1,
-          "p99": 44.5,
-          "rps": 258.9
+          "count": 97721,
+          "p50": 0.4,
+          "p95": 1.1,
+          "p99": 2.2,
+          "rps": 3257.4
+        },
+        "standard": {
+          "count": 77397,
+          "p50": 0.5,
+          "p95": 1.2,
+          "p99": 2.5,
+          "rps": 2579.9
         },
         "fts_recency": {
-          "count": 7,
-          "p50": 0.1,
-          "p95": 0.2,
-          "p99": 0.2,
-          "rps": 24.2
+          "count": 5804,
+          "p50": 0.5,
+          "p95": 1.2,
+          "p99": 2.7,
+          "rps": 193.5
+        },
+        "fuzzy": {
+          "count": 1935,
+          "p50": 0.5,
+          "p95": 1.2,
+          "p99": 3.1,
+          "rps": 64.5
         }
       }
     },
     "32": {
-      "avg": 43.663,
-      "p50": 0.923,
-      "p90": 173.079,
-      "p95": 206.76,
-      "p99": 273.816,
-      "throughput": 693,
+      "queriesExecuted": 329738,
+      "avg": 2.907,
+      "p50": 2.243,
+      "p90": 4.273,
+      "p95": 5.924,
+      "p99": 12.141,
+      "throughput": 10991,
+      "cpuMsPerQuery": 0.112,
+      "eventLoopDelay": {
+        "min": 9223372036854.78,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0,
+        "max": 0,
+        "mean": null
+      },
       "paths": {
         "dictionary_fuzzy": {
-          "count": 72,
-          "p50": 0.2,
-          "p95": 9.6,
-          "p99": 10.2,
-          "rps": 166.4
-        },
-        "standard": {
-          "count": 63,
-          "p50": 0.2,
-          "p95": 9.4,
-          "p99": 10.4,
-          "rps": 145.6
+          "count": 68419,
+          "p50": 2.3,
+          "p95": 6.1,
+          "p99": 12.3,
+          "rps": 2280.5
         },
         "fts_relevance": {
-          "count": 83,
-          "p50": 0.3,
-          "p95": 10,
-          "p99": 10.4,
-          "rps": 191.8
-        },
-        "fts_recency": {
-          "count": 7,
-          "p50": 0.2,
-          "p95": 2.1,
-          "p99": 2.8,
-          "rps": 16.2
+          "count": 105506,
+          "p50": 2.3,
+          "p95": 6,
+          "p99": 12.1,
+          "rps": 3516.7
         },
         "miss": {
-          "count": 75,
-          "p50": 166.7,
-          "p95": 273,
-          "p99": 322.9,
-          "rps": 173.3
+          "count": 83270,
+          "p50": 2.2,
+          "p95": 5.8,
+          "p99": 12,
+          "rps": 2775.5
+        },
+        "standard": {
+          "count": 65948,
+          "p50": 2.2,
+          "p95": 5.8,
+          "p99": 12.2,
+          "rps": 2198.2
+        },
+        "fts_recency": {
+          "count": 4946,
+          "p50": 2.3,
+          "p95": 6,
+          "p99": 11.9,
+          "rps": 164.9
+        },
+        "fuzzy": {
+          "count": 1649,
+          "p50": 2.4,
+          "p95": 6,
+          "p99": 12,
+          "rps": 55
         }
       }
     },
     "64": {
-      "avg": 66.525,
-      "p50": 2.325,
-      "p90": 280.904,
-      "p95": 302.818,
-      "p99": 332.95,
-      "throughput": 816,
+      "queriesExecuted": 412446,
+      "avg": 4.653,
+      "p50": 3.909,
+      "p90": 7.053,
+      "p95": 8.898,
+      "p99": 13.305,
+      "throughput": 13748,
+      "cpuMsPerQuery": 0.083,
+      "eventLoopDelay": {
+        "min": 9223372036854.78,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0,
+        "max": 0,
+        "mean": null
+      },
       "paths": {
         "dictionary_fuzzy": {
-          "count": 72,
-          "p50": 1.1,
-          "p95": 7.1,
-          "p99": 7.6,
-          "rps": 195.8
-        },
-        "standard": {
-          "count": 63,
-          "p50": 1.5,
-          "p95": 7,
-          "p99": 7.5,
-          "rps": 171.3
+          "count": 85582,
+          "p50": 3.9,
+          "p95": 8.9,
+          "p99": 13.3,
+          "rps": 2852.7
         },
         "fts_relevance": {
-          "count": 83,
-          "p50": 2.1,
-          "p95": 7.2,
-          "p99": 7.5,
-          "rps": 225.7
-        },
-        "fts_recency": {
-          "count": 7,
-          "p50": 0.2,
-          "p95": 3.2,
-          "p99": 3.6,
-          "rps": 19
+          "count": 131978,
+          "p50": 3.9,
+          "p95": 8.9,
+          "p99": 13.4,
+          "rps": 4399.2
         },
         "miss": {
-          "count": 75,
-          "p50": 280.3,
-          "p95": 325.8,
-          "p99": 339,
-          "rps": 203.9
+          "count": 104149,
+          "p50": 3.9,
+          "p95": 8.9,
+          "p99": 13.2,
+          "rps": 3471.6
+        },
+        "standard": {
+          "count": 82487,
+          "p50": 3.9,
+          "p95": 8.8,
+          "p99": 13.2,
+          "rps": 2749.5
+        },
+        "fts_recency": {
+          "count": 6188,
+          "p50": 4,
+          "p95": 8.9,
+          "p99": 13,
+          "rps": 206.3
+        },
+        "fuzzy": {
+          "count": 2062,
+          "p50": 3.9,
+          "p95": 9,
+          "p99": 13,
+          "rps": 68.7
         }
       }
     }
-  }
+  },
+  "slowestFtsCorrected": [
+    {
+      "query": "focuess",
+      "corrected": "focuses",
+      "minNdoc": 425,
+      "orderBy": "relevance",
+      "ftsCorrectedMs": 240.5,
+      "totalMs": 420.1274700000067
+    },
+    {
+      "query": "pushde",
+      "corrected": "pushed",
+      "minNdoc": 170,
+      "orderBy": "relevance",
+      "ftsCorrectedMs": 205.46,
+      "totalMs": 329.53571500000544
+    },
+    {
+      "query": "proposasl",
+      "corrected": "proposal",
+      "minNdoc": 933,
+      "orderBy": "relevance",
+      "ftsCorrectedMs": 189.99,
+      "totalMs": 462.30272700003115
+    },
+    {
+      "query": "conditoin",
+      "corrected": "condition",
+      "minNdoc": 530,
+      "orderBy": "relevance",
+      "ftsCorrectedMs": 174.47,
+      "totalMs": 342.62466899998253
+    },
+    {
+      "query": "widllife",
+      "corrected": "wildlife",
+      "minNdoc": 384,
+      "orderBy": "relevance",
+      "ftsCorrectedMs": 172.51,
+      "totalMs": 358.3167109999922
+    },
+    {
+      "query": "fusino",
+      "corrected": "fusion",
+      "minNdoc": 19,
+      "orderBy": "relevance",
+      "ftsCorrectedMs": 172.06,
+      "totalMs": 368.43345700000646
+    },
+    {
+      "query": "murdre",
+      "corrected": "murder",
+      "minNdoc": 8134,
+      "orderBy": "recency",
+      "ftsCorrectedMs": 164.74,
+      "totalMs": 340.27997999999207
+    },
+    {
+      "query": "collisn",
+      "corrected": "collins",
+      "minNdoc": 204,
+      "orderBy": "relevance",
+      "ftsCorrectedMs": 157.31,
+      "totalMs": 326.94873999999254
+    },
+    {
+      "query": "battre",
+      "corrected": "battle",
+      "minNdoc": 2399,
+      "orderBy": "recency",
+      "ftsCorrectedMs": 151.91,
+      "totalMs": 356.90674899998703
+    },
+    {
+      "query": "widllife",
+      "corrected": "wildlife",
+      "minNdoc": 384,
+      "orderBy": "relevance",
+      "ftsCorrectedMs": 150.84,
+      "totalMs": 396.681934000022
+    }
+  ]
 }

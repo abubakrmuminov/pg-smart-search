@@ -1,0 +1,26 @@
+Analyzing: C:\Users\Intel\Desktop\pg\pg-smart-search\CPU.20261015.174931.9.0.001.cpuprofile
+
+Total Profile Time: 38740.0 ms
+
+Rank  Function                              Location                  Self (ms)   Self (%)
+-----------------------------------------------------------------------------------------
+   1  writev                                (native/core):0              9210.9    23.78%
+   2  (idle)                                (native/core):0              2638.0     6.81%
+   3  (program)                             (native/core):0              1122.5     2.90%
+   4  hybridSearch                          trigram-engine.js:299        1045.9     2.70%
+   5  query                                 pg-adapter.js:91             1017.6     2.63%
+   6  runMicrotasks                         (native/core):0               966.4     2.49%
+   7  lookupDictionaryCorrection            trigram-engine.js:708         927.3     2.39%
+   8  escapeElement                         utils.js:8                    896.0     2.31%
+   9  (garbage collector)                   (native/core):0               876.8     2.26%
+  10  internalModuleStat                    (native/core):0               754.3     1.95%
+  11  generateEdit1Variants                 query-processor.js:87         690.9     1.78%
+  12  addFields                             result.js:82                  548.7     1.42%
+  13  prepareValue                          utils.js:50                   534.0     1.38%
+  14  emit                                  node:events:471               497.8     1.29%
+  15  search                                trigram-engine.js:127         490.1     1.27%
+  16  readFileUtf8                          (native/core):0               461.2     1.19%
+  17  slice                                 node:buffer:635               433.4     1.12%
+  18  (anonymous)                           (native/core):0               432.5     1.12%
+  19  createAbortSignal                     abort_controller:348          413.9     1.07%
+  20  lstat                                 (native/core):0               383.4     0.99%

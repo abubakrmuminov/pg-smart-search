@@ -1,0 +1,222 @@
+=== Comparative Network pgbench Suite: Cross-Container vs Local ===
+Date: 2026-10-15T17:37:39.117Z
+
+
+################################################################
+PART 1: SELECT 1 — Cross-Container (docker network)
+################################################################
+
+================================================================
+>>> Cross-Container SELECT 1 (Simple Mode, C=1, j=1)
+Command: docker run --rm --network pg-smart-search_default postgres:16-alpine sh -c "echo 'SELECT 1;' > /tmp/select1.sql && PGPASSWORD=bench pgbench -h pg-bench-db -U bench -n -c 1 -j 1 -T 6 -f /tmp/select1.sql bench"
+================================================================
+pgbench (16.14)
+transaction type: /tmp/select1.sql
+scaling factor: 1
+query mode: simple
+number of clients: 1
+number of threads: 1
+maximum number of tries: 1
+duration: 6 s
+number of transactions actually processed: 12247
+number of failed transactions: 0 (0.000%)
+latency average = 0.487 ms
+initial connection time = 33.736 ms
+tps = 2052.498511 (without initial connection time)
+
+--- Live Docker Stats from Host during run ---
+
+----------------------------------------------
+
+
+================================================================
+>>> Cross-Container SELECT 1 (Prepared Mode, C=1, j=1)
+Command: docker run --rm --network pg-smart-search_default postgres:16-alpine sh -c "echo 'SELECT 1;' > /tmp/select1.sql && PGPASSWORD=bench pgbench -h pg-bench-db -U bench -n -c 1 -j 1 -T 6 -M prepared -f /tmp/select1.sql bench"
+================================================================
+pgbench (16.14)
+transaction type: /tmp/select1.sql
+scaling factor: 1
+query mode: prepared
+number of clients: 1
+number of threads: 1
+maximum number of tries: 1
+duration: 6 s
+number of transactions actually processed: 13462
+number of failed transactions: 0 (0.000%)
+latency average = 0.442 ms
+initial connection time = 44.419 ms
+tps = 2260.107821 (without initial connection time)
+
+--- Live Docker Stats from Host during run ---
+
+----------------------------------------------
+
+
+================================================================
+>>> Cross-Container SELECT 1 (Simple Mode, C=8, j=8)
+Command: docker run --rm --network pg-smart-search_default postgres:16-alpine sh -c "echo 'SELECT 1;' > /tmp/select1.sql && PGPASSWORD=bench pgbench -h pg-bench-db -U bench -n -c 8 -j 8 -T 6 -f /tmp/select1.sql bench"
+================================================================
+pgbench (16.14)
+transaction type: /tmp/select1.sql
+scaling factor: 1
+query mode: simple
+number of clients: 8
+number of threads: 8
+maximum number of tries: 1
+duration: 6 s
+number of transactions actually processed: 59948
+number of failed transactions: 0 (0.000%)
+latency average = 0.781 ms
+initial connection time = 154.406 ms
+tps = 10248.160783 (without initial connection time)
+
+--- Live Docker Stats from Host during run ---
+
+----------------------------------------------
+
+
+================================================================
+>>> Cross-Container SELECT 1 (Prepared Mode, C=8, j=8)
+Command: docker run --rm --network pg-smart-search_default postgres:16-alpine sh -c "echo 'SELECT 1;' > /tmp/select1.sql && PGPASSWORD=bench pgbench -h pg-bench-db -U bench -n -c 8 -j 8 -T 6 -M prepared -f /tmp/select1.sql bench"
+================================================================
+pgbench (16.14)
+transaction type: /tmp/select1.sql
+scaling factor: 1
+query mode: prepared
+number of clients: 8
+number of threads: 8
+maximum number of tries: 1
+duration: 6 s
+number of transactions actually processed: 69690
+number of failed transactions: 0 (0.000%)
+latency average = 0.674 ms
+initial connection time = 132.392 ms
+tps = 11868.260773 (without initial connection time)
+
+--- Live Docker Stats from Host during run ---
+
+----------------------------------------------
+
+
+================================================================
+>>> Cross-Container SELECT 1 (Simple Mode, C=64, j=12)
+Command: docker run --rm --network pg-smart-search_default postgres:16-alpine sh -c "echo 'SELECT 1;' > /tmp/select1.sql && PGPASSWORD=bench pgbench -h pg-bench-db -U bench -n -c 64 -j 12 -T 6 -f /tmp/select1.sql bench"
+================================================================
+pgbench (16.14)
+transaction type: /tmp/select1.sql
+scaling factor: 1
+query mode: simple
+number of clients: 64
+number of threads: 12
+maximum number of tries: 1
+duration: 6 s
+number of transactions actually processed: 80053
+number of failed transactions: 0 (0.000%)
+latency average = 4.018 ms
+initial connection time = 1041.545 ms
+tps = 15929.458524 (without initial connection time)
+
+--- Live Docker Stats from Host during run ---
+
+----------------------------------------------
+
+
+================================================================
+>>> Cross-Container SELECT 1 (Prepared Mode, C=64, j=12)
+Command: docker run --rm --network pg-smart-search_default postgres:16-alpine sh -c "echo 'SELECT 1;' > /tmp/select1.sql && PGPASSWORD=bench pgbench -h pg-bench-db -U bench -n -c 64 -j 12 -T 6 -M prepared -f /tmp/select1.sql bench"
+================================================================
+pgbench (16.14)
+transaction type: /tmp/select1.sql
+scaling factor: 1
+query mode: prepared
+number of clients: 64
+number of threads: 12
+maximum number of tries: 1
+duration: 6 s
+number of transactions actually processed: 97097
+number of failed transactions: 0 (0.000%)
+latency average = 3.349 ms
+initial connection time = 955.074 ms
+tps = 19108.297803 (without initial connection time)
+
+--- Live Docker Stats from Host during run ---
+
+----------------------------------------------
+
+
+################################################################
+PART 2: Real FTS — Cross-Container (docker network)
+################################################################
+
+================================================================
+>>> Cross-Container Real FTS (C=1, j=1)
+Command: docker run --rm --network pg-smart-search_default -v "C:\Users\Intel\Desktop\pg\pg-smart-search\scripts\fts_net.sql:/tmp/fts_net.sql" postgres:16-alpine sh -c "PGPASSWORD=bench pgbench -h pg-bench-db -U bench -n -c 1 -j 1 -T 8 -f /tmp/fts_net.sql bench"
+================================================================
+pgbench (16.14)
+transaction type: /tmp/fts_net.sql
+scaling factor: 1
+query mode: simple
+number of clients: 1
+number of threads: 1
+maximum number of tries: 1
+duration: 8 s
+number of transactions actually processed: 1
+number of failed transactions: 0 (0.000%)
+latency average = 10158.635 ms
+initial connection time = 27.709 ms
+tps = 0.098438 (without initial connection time)
+
+--- Live Docker Stats from Host during run ---
+
+----------------------------------------------
+
+
+================================================================
+>>> Cross-Container Real FTS (C=8, j=8)
+Command: docker run --rm --network pg-smart-search_default -v "C:\Users\Intel\Desktop\pg\pg-smart-search\scripts\fts_net.sql:/tmp/fts_net.sql" postgres:16-alpine sh -c "PGPASSWORD=bench pgbench -h pg-bench-db -U bench -n -c 8 -j 8 -T 8 -f /tmp/fts_net.sql bench"
+================================================================
+pgbench (16.14)
+transaction type: /tmp/fts_net.sql
+scaling factor: 1
+query mode: simple
+number of clients: 8
+number of threads: 8
+maximum number of tries: 1
+duration: 8 s
+number of transactions actually processed: 134
+number of failed transactions: 0 (0.000%)
+latency average = 490.395 ms
+initial connection time = 127.242 ms
+tps = 16.313377 (without initial connection time)
+
+--- Live Docker Stats from Host during run ---
+
+----------------------------------------------
+
+
+================================================================
+>>> Cross-Container Real FTS (C=64, j=12)
+Command: docker run --rm --network pg-smart-search_default -v "C:\Users\Intel\Desktop\pg\pg-smart-search\scripts\fts_net.sql:/tmp/fts_net.sql" postgres:16-alpine sh -c "PGPASSWORD=bench pgbench -h pg-bench-db -U bench -n -c 64 -j 12 -T 8 -f /tmp/fts_net.sql bench"
+================================================================
+pgbench (16.14)
+transaction type: /tmp/fts_net.sql
+scaling factor: 1
+query mode: simple
+number of clients: 64
+number of threads: 12
+maximum number of tries: 1
+duration: 8 s
+number of transactions actually processed: 154
+number of failed transactions: 0 (0.000%)
+latency average = 3534.730 ms
+initial connection time = 1031.997 ms
+tps = 18.106053 (without initial connection time)
+
+--- Live Docker Stats from Host during run ---
+
+----------------------------------------------
+
+
+================================================================
+Network Comparative Suite Complete
+================================================================
