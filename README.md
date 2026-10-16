@@ -19,35 +19,36 @@ A high-performance Search SDK for PostgreSQL that provides speed and relevance c
 - 🚀 **CLI Migration Suite**: Automated interactive database setup and index migration tool.
 - 📊 **Monitoring & Metrics**: Real-time tracking via `engine.metrics.getSummary()` — `cacheHitRate`, `avgDbLatencyMs`, `providerErrors` (AI embedding failures), `searchErrors` (all other failures).
 
-## 🚀 Performance Benchmarks
+## 🚀 Performance Benchmarks (v3.0.0)
 
-Measured with `npm run bench:real` against a local PostgreSQL 16 instance —
-**1,000,000 rows** (`hadiths`), GIN (FTS) + GIN (Trigram) indexes.
+Measured with `npm run bench:real` inside Docker container against PostgreSQL 16 —
+**1,000,000 real news headlines** (Kaggle dataset), GIN (FTS) + GIN (Trigram) indexes.
+Duration: 30 seconds benchmark + 5 seconds warmup per concurrency level.
 
 ### Cold Search (no cache, categorized queries across 1M rows)
 
-| Concurrency | Avg Latency | p50 Latency | p95 Latency | p99 Latency | Cold Throughput |
-| :---------- | :---------- | :---------- | :---------- | :---------- | :-------------- |
-| 1 worker    | 40.7 ms     | 20.4 ms     | 149.3 ms    | 338.4 ms    | 25 req/s        |
-| 8 workers   | 40.9 ms     | 30.7 ms     | 92.7 ms     | 189.5 ms    | 190 req/s       |
-| 32 workers  | 227.7 ms    | 188.1 ms    | 587.3 ms    | 1 061.3 ms  | 127 req/s       |
-| 64 workers  | 264.8 ms    | 208.3 ms    | 749.8 ms    | 1 156.0 ms  | 194 req/s       |
+| Concurrency | Avg Latency | p50 Latency | p95 Latency | p99 Latency | Cold Throughput | Queries Executed |
+| :---------- | :---------- | :---------- | :---------- | :---------- | :-------------- | :--------------- |
+| 1 worker    | 10.7 ms     | 9.6 ms      | 23.5 ms     | 39.3 ms     | 93 req/s        | 2,796            |
+| 8 workers   | 20.7 ms     | 19.8 ms     | 39.6 ms     | 55.9 ms     | 386 req/s       | 11,577           |
+| 32 workers  | 79.2 ms     | 79.7 ms     | 139.1 ms    | 179.4 ms    | 404 req/s       | 12,130           |
+| 64 workers  | 160.1 ms    | 167.2 ms    | 266.4 ms    | 314.5 ms    | 399 req/s       | 12,014           |
 
-> **Hardware Context & Pool Protection**: Under 64 parallel workers on a 12-core host,
-> database connection saturation is actively managed by `maxFuzzyConcurrency` (semaphore),
-> gracefully falling back with `fuzzy_skipped` rather than starving the pool.
-> Primary key backward scan hazards are eliminated via `(id + 0) DESC` ordering.
+> **Honest Single-Core CPU Ceiling**: At $C \ge 8$, cold throughput plateaus at **~390–405 RPS per Node.js process** because a single Node.js thread reaches 100% CPU saturation (as confirmed by V8 CPU profiling: 93.4% active CPU, with socket `writev` and SQL buffer serialization consuming ~32% self-time).
+> The database backend remains underutilized (average active backends: 2.5, PostgreSQL CPU: ~4 cores out of 12).
+> As predicted by Little's Law ($C / \text{Throughput} = \text{Latency}$), the latency increase from $C=8$ to $C=64$ is queuing delay in the single Node.js event loop.
+> To achieve 1,000+ uncached RPS, run multiple worker processes via Node.js `cluster` mode or Kubernetes pods.
 
 ### Hot Search (in-memory cache, zero DB I/O)
 
-| Concurrency | Avg Latency | p50 Latency | p95 Latency | p99 Latency | Hot Throughput |
-| :---------- | :---------- | :---------- | :---------- | :---------- | :------------- |
-| 1 worker    | 4.02 ms     | 0.17 ms     | 15.3 ms     | 19.9 ms     | 249 req/s      |
-| 8 workers   | 11.32 ms    | 0.27 ms     | 48.3 ms     | 59.7 ms     | 689 req/s      |
-| 32 workers  | 46.15 ms    | 1.62 ms     | 216.8 ms    | 442.7 ms    | 632 req/s      |
-| 64 workers  | 50.82 ms    | 2.59 ms     | 220.9 ms    | 241.4 ms    | 1 056 req/s    |
+| Concurrency | Avg Latency | p50 Latency | p95 Latency | p99 Latency | Hot Throughput  | Queries Executed |
+| :---------- | :---------- | :---------- | :---------- | :---------- | :-------------- | :--------------- |
+| 1 worker    | 0.074 ms    | 0.067 ms    | 0.147 ms    | 0.260 ms    | 12,739 req/s    | 382,159          |
+| 8 workers   | 0.580 ms    | 0.490 ms    | 1.002 ms    | 1.830 ms    | 13,725 req/s    | 411,745          |
+| 32 workers  | 2.412 ms    | 2.015 ms    | 4.394 ms    | 8.453 ms    | 13,251 req/s    | 397,534          |
+| 64 workers  | 5.319 ms    | 4.507 ms    | 9.862 ms    | 15.631 ms   | 12,023 req/s    | 360,693          |
 
-\*Full run details and path diagnostics are stored in [`bench/baseline-1.4.1.json`](./bench/baseline-1.4.1.json).
+\*Raw data, execution plans, and V8 profiles are stored in [`bench/results-3.0.0.json`](./bench/results-3.0.0.json) and [`bench/raw/`](./bench/raw/).
 
 ## 📊 Search Tiers Comparison
 
