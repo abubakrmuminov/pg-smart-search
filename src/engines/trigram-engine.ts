@@ -95,6 +95,10 @@ export interface TrigramEngineConfig {
 export interface DictionaryConfig {
     /** Name of the pre-aggregated dictionary table (e.g. 'hadiths_words') */
     table: string;
+    /** Optional SymSpell symmetric delete variants table (default: `${table}_deletes`, #Turn17) */
+    deletesTable?: string;
+    /** Optional stemmed lexemes frequency table for stem routing (default: `${table}_lexemes`, #Turn17) */
+    lexemeTable?: string;
     /** Trigram similarity threshold for candidate selection (default: 0.3) */
     threshold?: number;
     /** Minimum document frequency (ndoc) for candidate words (default: 2) */
@@ -328,22 +332,26 @@ export class TrigramSearchEngine {
             // underlying queries only abort once ALL current subscribers have cancelled,
             // so one caller's abortSignal can no longer empty results for every other caller
             // sharing the same in-flight request (#B4).
-            const sharedController = new AbortController();
+            // Lazily allocated only if at least one caller provides an AbortSignal (#Turn17).
+            let sharedController: AbortController | undefined;
             let refCount = 0;
 
             const attachSubscriber = (callerSignal?: AbortSignal) => {
                 refCount++;
                 if (!callerSignal) return;
+                if (!sharedController) {
+                    sharedController = new AbortController();
+                }
                 const onAbort = () => {
                     refCount--;
-                    if (refCount <= 0) sharedController.abort();
+                    if (refCount <= 0 && sharedController) sharedController.abort();
                 };
                 if (callerSignal.aborted) onAbort();
                 else callerSignal.addEventListener('abort', onAbort, { once: true });
             };
 
             attachSubscriber(options.abortSignal);
-            const sharedSignal = sharedController.signal;
+            const sharedSignal = sharedController ? sharedController.signal : undefined;
 
             const promise = (async (): Promise<SearchResult<T>> => {
                 let results: SearchResult<T>;
@@ -505,14 +513,20 @@ export class TrigramSearchEngine {
                 const hasFilters = (options.filters && Object.keys(options.filters).length > 0) ||
                     Boolean(this.config.languageColumn && options.language);
 
-                // Route to recency only if ALL tokens are frequent and there are no selective filters (#Turn13)
+                // Route to recency only if ALL tokens are frequent and there are no selective filters (#Turn13, #Turn17)
                 if (tokens.length > 0 && !hasFilters) {
-                    const dictTable = SqlSanitizer.quoteIdentifier(this.config.dictionary.table, 'dictionary.table');
                     const thresholdN = this.config.dictionary.frequentNdocThreshold ?? 2000;
+                    const baseTable = this.config.dictionary.table.replace(/_words$/, '');
+                    const lexTable = this.config.dictionary.lexemeTable || `${baseTable}_lexemes`;
+                    const lexTableQuoted = SqlSanitizer.quoteIdentifier(lexTable, 'dictionary.lexemeTable');
+
                     try {
+                        const ftsLang = language === 'ru' ? 'russian' : 'english';
                         const freqRows = await this.adapter.query<{ token_count: number; min_ndoc: number }>(
-                            `SELECT count(*)::int as token_count, min(ndoc)::int as min_ndoc FROM ${dictTable} WHERE word = ANY($1)`,
-                            [tokens],
+                            `SELECT count(*)::int as token_count, min(l.ndoc)::int as min_ndoc
+                             FROM (SELECT (tsvector_to_array(to_tsvector($2::regconfig, tok)))[1] as lex FROM unnest($1::text[]) as tok) q
+                             JOIN ${lexTableQuoted} l ON l.lexeme = q.lex`,
+                            [tokens, ftsLang],
                             { signal: options.abortSignal },
                         );
                         if (
@@ -523,7 +537,22 @@ export class TrigramSearchEngine {
                             isFrequent = true;
                         }
                     } catch {
-                        // Ignore dictionary probe failure
+                        // Fallback to dictTable if lexTable is not present
+                        try {
+                            const dictTable = SqlSanitizer.quoteIdentifier(this.config.dictionary.table, 'dictionary.table');
+                            const freqRows = await this.adapter.query<{ token_count: number; min_ndoc: number }>(
+                                `SELECT count(*)::int as token_count, min(ndoc)::int as min_ndoc FROM ${dictTable} WHERE word = ANY($1)`,
+                                [tokens],
+                                { signal: options.abortSignal },
+                            );
+                            if (
+                                freqRows[0] &&
+                                Number(freqRows[0].token_count) === tokens.length &&
+                                Number(freqRows[0].min_ndoc) > thresholdN
+                            ) {
+                                isFrequent = true;
+                            }
+                        } catch {}
                     }
                 }
                 effectiveOrderBy = isFrequent ? 'recency' : 'relevance';
@@ -917,6 +946,132 @@ export class TrigramSearchEngine {
         const startDb = Date.now();
 
         try {
+            if (dict.deletesTable) {
+                // 1. Fast exact-match check for query tokens (~0.1ms B-tree lookup on 1-3 strings)
+                const exactRows = await this.adapter.query<{ word: string; ndoc: number }>(
+                    `SELECT word, ndoc FROM ${dictTable} WHERE word = ANY($1::text[]) AND ndoc >= $2`,
+                    [tokens, minNdoc],
+                    { signal: options.abortSignal },
+                );
+                this.metrics.recordDbLatency(Date.now() - startDb);
+
+                const dictMap = new Map<string, number>();
+                for (const r of exactRows) {
+                    dictMap.set(r.word.toLowerCase(), Number(r.ndoc));
+                }
+
+                // If all tokens match dictionary exactly, no correction needed (#Turn17)
+                if (tokens.every(t => dictMap.has(t))) {
+                    return null;
+                }
+
+                const deletesTableQuoted = SqlSanitizer.quoteIdentifier(dict.deletesTable, 'dictionary.deletesTable');
+                let hasCorrection = false;
+                const finalTokens: string[] = [];
+
+                for (const tok of tokens) {
+                    // If token is exact match in dictionary, keep verbatim
+                    if (dictMap.has(tok)) {
+                        finalTokens.push(tok);
+                        continue;
+                    }
+
+                    let candidateFound = false;
+
+                    // 2. SymSpell lookup via deletes table (~10-15 variants instead of 500+ edit-1 variants, #Turn17)
+                    try {
+                        const symVariants = QueryProcessor.generateSymSpellVariants(tok);
+                        const symRows = await this.adapter.query<{ word: string; ndoc: number }>(
+                            `SELECT DISTINCT word, ndoc 
+                             FROM ${deletesTableQuoted} 
+                             WHERE delete_variant = ANY($1::text[]) AND ndoc >= $2`,
+                            [symVariants, minNdoc],
+                            { signal: options.abortSignal },
+                        );
+
+                        if (symRows.length > 0) {
+                            const maxOsa = tok.length <= 4 ? 1 : 2;
+                            const symCandidates = symRows
+                                .map(c => ({
+                                    word: c.word,
+                                    ndoc: Number(c.ndoc),
+                                    osa: QueryProcessor.osaDistance(tok, c.word),
+                                }))
+                                .filter(c => c.osa <= maxOsa);
+
+                            if (symCandidates.length > 0) {
+                                symCandidates.sort((a, b) => {
+                                    if (a.osa !== b.osa) return a.osa - b.osa;
+                                    return b.ndoc - a.ndoc;
+                                });
+                                const best = symCandidates[0].word;
+                                dictMap.set(best.toLowerCase(), Number(symCandidates[0].ndoc));
+                                if (best !== tok) hasCorrection = true;
+                                finalTokens.push(best);
+                                candidateFound = true;
+                                continue;
+                            }
+                        }
+                    } catch (symErr) {
+                        if (isAbortError(symErr)) throw symErr;
+                    }
+
+                    // 3. Fallback to GIN top-30 ONLY if SymSpell returned 0 candidates (distance-2 typos)
+                    if (!candidateFound && tok.length >= 3) {
+                        const threshold = tok.length <= 6 ? 0.2 : (dict.threshold ?? 0.3);
+                        const ginRows = await this.adapter.query<{ word: string; ndoc: number; sim: number }>(
+                            `SELECT word, ndoc, similarity(word, $1) as sim
+                             FROM ${dictTable}
+                             WHERE word % $1 AND abs(length(word) - length($1)) <= 2 AND ndoc >= $2
+                             ORDER BY similarity(word, $1) DESC
+                             LIMIT 30`,
+                            [tok, minNdoc],
+                            {
+                                signal: options.abortSignal,
+                                settings: { 'pg_trgm.similarity_threshold': String(threshold) },
+                            },
+                        );
+
+                        const maxOsa = tok.length <= 4 ? 1 : 2;
+                        const ginCandidates = ginRows
+                            .map(c => ({
+                                word: c.word,
+                                ndoc: Number(c.ndoc),
+                                sim: Number(c.sim),
+                                osa: QueryProcessor.osaDistance(tok, c.word),
+                            }))
+                            .filter(c => c.osa <= maxOsa);
+
+                        if (ginCandidates.length > 0) {
+                            ginCandidates.sort((a, b) => {
+                                if (a.osa !== b.osa) return a.osa - b.osa;
+                                if (b.ndoc !== a.ndoc) return b.ndoc - a.ndoc;
+                                return b.sim - a.sim;
+                            });
+                            const best = ginCandidates[0].word;
+                            dictMap.set(best.toLowerCase(), Number(ginCandidates[0].ndoc));
+                            if (best !== tok) hasCorrection = true;
+                            finalTokens.push(best);
+                            candidateFound = true;
+                            continue;
+                        }
+                    }
+
+                    // If no candidates found, keep original token
+                    finalTokens.push(tok);
+                }
+
+                const dictLookupMs = performance.now() - tLookup0;
+                if (!hasCorrection) return null;
+
+                const correctedQuery = finalTokens.join(' ');
+                if (correctedQuery === query) return null;
+
+                const minNdocFound = Math.min(...finalTokens.map(t => dictMap.get(t.toLowerCase()) ?? 0));
+                return { correctedQuery, dictLookupMs, minNdoc: minNdocFound };
+            }
+
+            // --- Classic Edit-1 B-Tree Path (when deletesTable is not configured) ---
             const editsPerToken = new Map<string, string[]>();
             const allWordsToCheck = new Set<string>();
 

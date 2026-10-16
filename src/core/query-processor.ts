@@ -146,4 +146,29 @@ export class QueryProcessor {
         variants.delete(word);
         return Array.from(variants);
     }
+
+    /**
+     * Generates lightweight SymSpell search variants (token + 1-character deletions + adjacent transpositions).
+     * Typically ~10-15 strings instead of 500+ edit-1 variants.
+     */
+    static generateSymSpellVariants(word: string): string[] {
+        if (!word || word.length < 2) return word ? [word] : [];
+        const variants = new Set<string>();
+        variants.add(word);
+        const len = word.length;
+
+        // 1-character deletions
+        if (len >= 3) {
+            for (let i = 0; i < len; i++) {
+                variants.add(word.slice(0, i) + word.slice(i + 1));
+            }
+        }
+
+        // Adjacent transpositions
+        for (let i = 0; i < len - 1; i++) {
+            variants.add(word.slice(0, i) + word[i + 1] + word[i] + word.slice(i + 2));
+        }
+
+        return Array.from(variants);
+    }
 }

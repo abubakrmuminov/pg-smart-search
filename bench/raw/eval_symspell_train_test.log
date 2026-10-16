@@ -1,0 +1,19 @@
+================================================================================
+ЁЯФм EVALUATION: SYMSPELL SYMMETRIC DELETE VS EDIT-1 B-TREE ON TRAIN/TEST (500/500)
+================================================================================
+Dictionary contains 82897 words.
+Sampling words from hadiths_words (length >= 5, ndoc >= 5)...
+Generated 1000 clean non-word typos.
+Split: 500 train / 500 test.
+
+Running Train Set (500)...
+Running Test Set (500)...
+
+================================================================================
+ЁЯУК ACCURACY & PERFORMANCE RESULTS: SYMSPELL SYMMETRIC DELETE
+================================================================================
+Dataset      | Top-1 Raw    | Top-1 Lex    | Avg Variants | Latency p50 | Latency p95
+--------------------------------------------------------------------------------
+Train Set (500) | 427/500 (85.40%) | 438/500 (87.60%) |         14.9 |      2.59ms |      3.47ms
+Test Set (500) | 430/500 (86.00%) | 439/500 (87.80%) |         15.1 |      2.26ms |      2.66ms
+================================================================================

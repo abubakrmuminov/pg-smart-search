@@ -1013,6 +1013,73 @@ describe('TrigramSearchEngine — path metadata & warmup (#Turn6 & #Turn10)', ()
             expect(ftsCorrectedReceivedSignal).toBeDefined();
             expect(ftsCorrectedReceivedSignal?.aborted).toBe(true);
         });
+
+        it('uses SymSpell via deletesTable to correct typos with minimal variant queries (#Turn17)', async () => {
+            const query = jest.fn().mockImplementation((sql: string, params: unknown[]) => {
+                // Initial FTS: empty
+                if (sql.includes('to_tsvector') && params && params[0] === 'securty') {
+                    return Promise.resolve([]);
+                }
+                // Exact tokens check on dictionary: no match for securty
+                if (sql.includes('WHERE word = ANY($1::text[])')) {
+                    return Promise.resolve([]);
+                }
+                // SymSpell deletes table query: returns security
+                if (sql.includes('delete_variant = ANY($1::text[])')) {
+                    return Promise.resolve([{ word: 'security', ndoc: 1500 }]);
+                }
+                // Corrected FTS on 'security'
+                if (sql.includes('to_tsvector') && params && params[0] === 'security') {
+                    return Promise.resolve([{ id: 10, title: 'Security policy' }]);
+                }
+                return Promise.resolve([]);
+            });
+
+            const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+            const engine = new TrigramSearchEngine(adapter, {
+                ...BASE_CONFIG,
+                tier: SearchTier.STANDARD,
+                dictionary: {
+                    table: 'words_dictionary',
+                    deletesTable: 'words_dictionary_deletes',
+                },
+            });
+
+            const res = await engine.search({ query: 'securty' });
+            expect(res.data.length).toBe(1);
+            expect(res.data[0]).toEqual({ id: 10, title: 'Security policy' });
+            expect(res.metadata?.correctedFrom).toBe('securty');
+            expect(res.metadata?.correctedQuery).toBe('security');
+        });
+
+        it('routes frequent stemmed words to recency using lexemeTable (#Turn17)', async () => {
+            const query = jest.fn().mockImplementation((sql: string, params: unknown[]) => {
+                // Stem frequency probe via lexemeTable
+                if (sql.includes('words_lexemes')) {
+                    return Promise.resolve([{ token_count: 1, min_ndoc: 5000 }]);
+                }
+                // Initial FTS
+                if (sql.includes('to_tsvector') && params && params[0] === 'strikes') {
+                    return Promise.resolve([{ id: 1, title: 'Air strikes report' }]);
+                }
+                return Promise.resolve([]);
+            });
+
+            const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+            const engine = new TrigramSearchEngine(adapter, {
+                ...BASE_CONFIG,
+                tier: SearchTier.STANDARD,
+                dictionary: {
+                    table: 'words_dictionary',
+                    lexemeTable: 'words_lexemes',
+                    frequentNdocThreshold: 2000,
+                },
+            });
+
+            const res = await engine.search({ query: 'strikes' });
+            expect(res.data.length).toBe(1);
+            expect(res.metadata?.path).toBe('fts_recency');
+        });
     });
 });
 
