@@ -1,0 +1,63 @@
+=== EXPLAIN (ANALYZE, BUFFERS) for Top-3 Slowest fts_corrected (C=1) ===
+Date: 2026-10-16T18:09:57.135Z
+
+------------------------------------------------------------
+#1: query="chrage", corrected="charge", ndoc=2871, orderBy=recency, fts_ms=43.1
+Limit  (cost=20836.82..20836.87 rows=20 width=48) (actual time=37.649..37.657 rows=20 loops=1)
+  Buffers: shared hit=11160
+  ->  Sort  (cost=20836.82..20879.16 rows=16933 width=48) (actual time=37.647..37.650 rows=20 loops=1)
+        Sort Key: ((hadiths.id + 0)) DESC
+        Sort Method: top-N heapsort  Memory: 29kB
+        Buffers: shared hit=11160
+        ->  Bitmap Heap Scan on hadiths  (cost=130.73..20386.24 rows=16933 width=48) (actual time=9.710..29.411 rows=17461 loops=1)
+              Recheck Cond: (search_vector @@ '''charg'''::tsquery)
+              Heap Blocks: exact=11151
+              Buffers: shared hit=11160
+              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..126.50 rows=16933 width=0) (actual time=6.736..6.736 rows=17461 loops=1)
+                    Index Cond: (search_vector @@ '''charg'''::tsquery)
+                    Buffers: shared hit=9
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.626 ms
+Execution Time: 38.157 ms
+
+------------------------------------------------------------
+#2: query="cocnern", corrected="concern", ndoc=1317, orderBy=relevance, fts_ms=42.63
+Limit  (cost=14170.08..14170.13 rows=20 width=48) (actual time=20.546..20.554 rows=20 loops=1)
+  Buffers: shared hit=5605
+  ->  Sort  (cost=14170.08..14187.08 rows=6800 width=48) (actual time=20.544..20.548 rows=20 loops=1)
+        Sort Key: (ts_rank(hadiths.search_vector, '''concern'''::tsquery)) DESC
+        Sort Method: top-N heapsort  Memory: 27kB
+        Buffers: shared hit=5605
+        ->  Bitmap Heap Scan on hadiths  (cost=61.03..13989.13 rows=6800 width=48) (actual time=3.935..17.781 rows=6889 loops=1)
+              Recheck Cond: (search_vector @@ '''concern'''::tsquery)
+              Heap Blocks: exact=5598
+              Buffers: shared hit=5605
+              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..59.33 rows=6800 width=0) (actual time=2.543..2.544 rows=6889 loops=1)
+                    Index Cond: (search_vector @@ '''concern'''::tsquery)
+                    Buffers: shared hit=7
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.293 ms
+Execution Time: 20.864 ms
+
+------------------------------------------------------------
+#3: query="chrage", corrected="charge", ndoc=2871, orderBy=recency, fts_ms=42.32
+Limit  (cost=20836.82..20836.87 rows=20 width=48) (actual time=41.628..41.634 rows=20 loops=1)
+  Buffers: shared hit=11160
+  ->  Sort  (cost=20836.82..20879.16 rows=16933 width=48) (actual time=41.625..41.628 rows=20 loops=1)
+        Sort Key: ((hadiths.id + 0)) DESC
+        Sort Method: top-N heapsort  Memory: 29kB
+        Buffers: shared hit=11160
+        ->  Bitmap Heap Scan on hadiths  (cost=130.73..20386.24 rows=16933 width=48) (actual time=11.110..32.779 rows=17461 loops=1)
+              Recheck Cond: (search_vector @@ '''charg'''::tsquery)
+              Heap Blocks: exact=11151
+              Buffers: shared hit=11160
+              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..126.50 rows=16933 width=0) (actual time=6.928..6.928 rows=17461 loops=1)
+                    Index Cond: (search_vector @@ '''charg'''::tsquery)
+                    Buffers: shared hit=9
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.477 ms
+Execution Time: 42.016 ms
+

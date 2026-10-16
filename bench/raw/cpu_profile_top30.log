@@ -1,0 +1,77 @@
+=== V8 CPU Profile Analysis: C=64 Cold Phase (Container Execution) ===
+File: C:\Users\Intel\Desktop\pg\pg-smart-search\bench\raw\c64_cold_container.cpuprofile
+Total Profile Duration: 31014.69 ms
+(idle) Time: 2044.20 ms (6.59%)
+Active CPU Time: 28970.48 ms (93.41%)
+
+========================================================================================
+TOP 30 FUNCTIONS BY SELF TIME (Active CPU work directly in function)
+========================================================================================
+Rank  Function                               Self(ms)     %CPU   %Total  Location
+---------------------------------------------------------------------------------------------------------
+1     writev                                  9379.15   32.37%   30.24%  
+2     (idle)                                  2044.20    7.06%    6.59%  
+3     hybridSearch                            1076.48    3.72%    3.47%  file:///app/dist/engines/trigram-engine.js:302
+4     (program)                               1033.27    3.57%    3.33%  
+5     runMicrotasks                            993.78    3.43%    3.20%  
+6     dispatch                                 887.62    3.06%    2.86%  
+7     query                                    693.43    2.39%    2.24%  file:///app/dist/adapters/pg-adapter.js:90
+8     addFields                                627.12    2.16%    2.02%  node_modules/pg/lib/result.js:81
+9     emit                                     557.55    1.92%    1.80%  node:events:470
+10    search                                   413.96    1.43%    1.33%  file:///app/dist/engines/trigram-engine.js:126
+11    DOMException                             360.01    1.24%    1.16%  node:internal/per_context/domexception:51
+12    slice                                    359.83    1.24%    1.16%  node:buffer:634
+13    quoteIdentifier                          340.53    1.18%    1.10%  file:///app/dist/core/sql-sanitizer.js:113
+14    lookupDictionaryCorrection               323.53    1.12%    1.04%  file:///app/dist/engines/trigram-engine.js:726
+15    (garbage collector)                      316.69    1.09%    1.02%  
+16    utf8Slice                                315.57    1.09%    1.02%  
+17    parse                                    301.48    1.04%    0.97%  node_modules/pg-protocol/dist/parser.js:25
+18    (anonymous)                              270.26    0.93%    0.87%  
+19    (anonymous)                              246.04    0.85%    0.79%  node_modules/pg/lib/connection.js:109
+20    search                                   240.53    0.83%    0.78%  file:///app/dist/strategies/fts-strategy.js:23
+21    (anonymous)                              238.64    0.82%    0.77%  file:///app/dist/engines/trigram-engine.js:192
+22    createAbortSignal                        233.07    0.80%    0.75%  node:internal/abort_controller:347
+23    processTicksAndRejections                204.66    0.71%    0.66%  node:internal/process/task_queues:66
+24    runWorker                                200.24    0.69%    0.65%  file:///app/dist/cli/bench-real.js:137
+25    parseRowDescriptionMessage               194.27    0.67%    0.63%  node_modules/pg-protocol/dist/parser.js:200
+26    query                                    192.44    0.66%    0.62%  node_modules/pg/lib/client.js:598
+27    handlePacket                             187.80    0.65%    0.61%  node_modules/pg-protocol/dist/parser.js:90
+28    generateCacheKey                         177.64    0.61%    0.57%  file:///app/dist/engines/trigram-engine.js:1073
+29    onStreamRead                             176.70    0.61%    0.57%  node:internal/stream_base_commons:167
+30    parseRow                                 175.83    0.61%    0.57%  node_modules/pg/lib/result.js:62
+
+========================================================================================
+TOP 30 FUNCTIONS BY TOTAL TIME (Function execution including all callees)
+========================================================================================
+Rank  Function                              Total(ms)  %Active  Location
+-----------------------------------------------------------------------------------------------
+1     processTicksAndRejections              22327.49   77.07%  node:internal/process/task_queues:66
+2     runMicrotasks                          20383.23   70.36%  
+3     query                                  14274.29   49.27%  file:///app/dist/adapters/pg-adapter.js:90
+4     query                                  12584.23   43.44%  node_modules/pg/lib/client.js:598
+5     _pulseQueryQueue                       12212.61   42.16%  node_modules/pg/lib/client.js:575
+6     submit                                 12150.14   41.94%  node_modules/pg/lib/query.js:151
+7     Writable.uncork                         9815.51   33.88%  node:internal/streams/writable:519
+8     clearBuffer                             9794.23   33.81%  node:internal/streams/writable:743
+9     writevGeneric                           9729.35   33.58%  node:internal/stream_base_commons:122
+10    writev                                  9379.15   32.37%  
+11    emit                                    6753.08   23.31%  node:events:470
+12    onStreamRead                            4952.61   17.10%  node:internal/stream_base_commons:167
+13    readableAddChunkPushByteMode            4758.59   16.43%  node:internal/streams/readable:462
+14    addChunk                                4716.19   16.28%  node:internal/streams/readable:549
+15    (anonymous)                             4484.65   15.48%  node_modules/pg-protocol/dist/index.js:10
+16    parse                                   4244.16   14.65%  node_modules/pg-protocol/dist/parser.js:25
+17    hybridSearch                            2493.14    8.61%  file:///app/dist/engines/trigram-engine.js:302
+18    (anonymous)                             2395.15    8.27%  node_modules/pg/lib/connection.js:109
+19    prepare                                 2107.04    7.27%  node_modules/pg/lib/query.js:208
+20    (idle)                                  2044.20    7.06%  
+21    handlePacket                            1465.66    5.06%  node_modules/pg-protocol/dist/parser.js:90
+22    runWorker                               1398.07    4.83%  file:///app/dist/cli/bench-real.js:137
+23    search                                  1191.75    4.11%  file:///app/dist/engines/trigram-engine.js:126
+24    (program)                               1033.27    3.57%  
+25    parse                                    983.51    3.39%  node_modules/pg-protocol/dist/serializer.js:38
+26    runRealBench                             897.61    3.10%  file:///app/dist/cli/bench-real.js:368
+27    dispatch                                 887.62    3.06%  
+28    _handleRowDescription                    852.47    2.94%  node_modules/pg/lib/client.js:408
+29    bind                                     838.81    2.90%  node_modules/pg-protocol/dist/serializer.js:86
+30    lookupDictionaryCorrection               838.34    2.89%  file:///app/dist/engines/trigram-engine.js:726

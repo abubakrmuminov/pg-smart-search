@@ -1,0 +1,21 @@
+=== 5-Minute Memory Leak Stability Test ===
+Started: 2026-10-16T17:54:20.843Z
+Target: 300s Hot Search under C=32 Concurrency
+
+Elapsed(s)    HeapUsed(MB)  HeapTotal(MB)     RSS(MB)     Queries
+-----------------------------------------------------------------
+0s               155.50 MB      217.46 MB   284.83 MB           0
+30s              172.83 MB      220.71 MB   286.19 MB      425600
+60s              156.28 MB      220.71 MB   242.11 MB      771200
+90s              156.34 MB      220.71 MB   156.47 MB     1112800
+120s             159.28 MB      175.96 MB   212.37 MB     1452800
+150s             164.07 MB      200.21 MB   236.80 MB     1755200
+180s             161.93 MB      218.27 MB   253.34 MB     2125600
+210s             178.59 MB      225.77 MB   264.77 MB     2472000
+240s             184.05 MB      230.27 MB   265.09 MB     2880000
+270s             185.56 MB      232.77 MB   267.67 MB     3244800
+300s (end)       167.36 MB      223.02 MB   258.55 MB     3687134
+
+Total Queries Executed: 3687134
+Initial Heap: 155.5 MB | Final Heap: 185.56 MB | Delta: 30.06 MB
+Conclusion: Potential growth

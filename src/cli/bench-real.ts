@@ -6,6 +6,7 @@
 import pc from 'picocolors';
 import fs from 'fs/promises';
 import path from 'path';
+import inspector from 'inspector';
 import { monitorEventLoopDelay } from 'perf_hooks';
 import { execSync } from 'child_process';
 import { Client } from 'pg';
@@ -13,6 +14,41 @@ import { TrigramSearchEngine } from '../engines/trigram-engine';
 import { MemoryCacheProvider } from '../providers/cache-provider';
 import { PgAdapter } from '../adapters/pg-adapter';
 import { SqlSanitizer } from '../core/sql-sanitizer';
+
+async function resetPgStatStatements(adapter: PgAdapter): Promise<void> {
+    try {
+        await adapter.query('SELECT pg_stat_statements_reset()', []);
+    } catch {}
+}
+
+async function logPgStatStatements(adapter: PgAdapter, phaseName: string, logPath: string): Promise<any[]> {
+    try {
+        const rows = await adapter.query<any>(`
+            SELECT 
+                query,
+                calls,
+                round(total_exec_time::numeric, 2) as total_ms,
+                round(mean_exec_time::numeric, 2) as mean_ms,
+                rows
+            FROM pg_stat_statements
+            WHERE dbid = (SELECT oid FROM pg_database WHERE datname = 'bench')
+            ORDER BY total_exec_time DESC
+            LIMIT 10
+        `, []);
+        const timestamp = new Date().toISOString();
+        let text = `\n[${timestamp}] === Top 10 pg_stat_statements (${phaseName}) ===\n`;
+        text += 'Query'.padEnd(50) + 'Calls'.padStart(8) + 'Total(ms)'.padStart(12) + 'Mean(ms)'.padStart(12) + 'Rows'.padStart(10) + '\n';
+        text += '-'.repeat(92) + '\n';
+        for (const r of rows) {
+            const q = String(r.query || '').replace(/\s+/g, ' ').slice(0, 48);
+            text += `${q.padEnd(50)}${String(r.calls).padStart(8)}${String(r.total_ms).padStart(12)}${String(r.mean_ms).padStart(12)}${String(r.rows).padStart(10)}\n`;
+        }
+        await fs.appendFile(logPath, text);
+        return rows;
+    } catch {
+        return [];
+    }
+}
 
 interface Row { id: number; text: string; source: string; }
 
@@ -443,6 +479,9 @@ async function runRealBench() {
         const statLogPath = path.resolve(__dirname, '../../bench/raw/pg_stat_activity.log');
         await fs.writeFile(statLogPath, `=== pg_stat_activity Sampling (200ms) ===\nStarted: ${new Date().toISOString()}\n\n`);
 
+        const pgStatLogPath = path.resolve(__dirname, '../../bench/raw/pg_stat_statements.log');
+        await fs.writeFile(pgStatLogPath, `=== pg_stat_statements Log ===\nStarted: ${new Date().toISOString()}\n\n`);
+
         const reportData: any = {
             timestamp: new Date().toISOString(),
             datasetSize: rowCount,
@@ -472,8 +511,11 @@ async function runRealBench() {
                 cacheProvider: cache,
                 dictionary: {
                     table: 'hadiths_words',
+                    deletesTable: 'hadiths_words_deletes',
+                    lexemeTable: 'hadiths_lexemes',
                     minNdoc: 2,
                     threshold: 0.3,
+                    frequentNdocThreshold: 2000,
                 },
             });
 
@@ -484,8 +526,11 @@ async function runRealBench() {
                 ftsColumn: 'search_vector',
                 dictionary: {
                     table: 'hadiths_words',
+                    deletesTable: 'hadiths_words_deletes',
+                    lexemeTable: 'hadiths_lexemes',
                     minNdoc: 2,
                     threshold: 0.3,
+                    frequentNdocThreshold: 2000,
                 },
             });
 
@@ -497,10 +542,38 @@ async function runRealBench() {
                 await runWarmup(coldEngine, queries, concurrency, warmupSec);
             }
 
+            // Reset pg_stat_statements strictly before the cold run
+            await resetPgStatStatements(adapter);
+
+            let profilerSession: inspector.Session | null = null;
+            if (concurrency === 64) {
+                console.log(pc.magenta(`[${new Date().toISOString()}]   • Starting V8 CPU profiler strictly for C=64 Cold run...`));
+                profilerSession = new inspector.Session();
+                profilerSession.connect();
+                profilerSession.post('Profiler.enable');
+                profilerSession.post('Profiler.start');
+            }
+
             console.log(pc.yellow(`[${new Date().toISOString()}]   • Running ${durationSec}s Cold Strikes...`));
             const stopMonitor = await startStatActivityMonitor(concurrency, statLogPath);
             const coldRes = await runConcurrentBenchDuration(coldEngine, queries, concurrency, durationSec, adapter, true);
             const dbActivity = await stopMonitor();
+
+            if (profilerSession) {
+                await new Promise<void>((resolve) => {
+                    profilerSession!.post('Profiler.stop', async (err, { profile }) => {
+                        profilerSession!.disconnect();
+                        const profPath = path.resolve(__dirname, '../../bench/raw/c64_cold_container.cpuprofile');
+                        await fs.writeFile(profPath, JSON.stringify(profile));
+                        console.log(pc.green(`    ✅ Saved V8 CPU profile strictly during C=64 Cold to ${profPath}`));
+                        resolve();
+                    });
+                });
+            }
+
+            // Capture top-10 pg_stat_statements for this phase
+            const topStatements = await logPgStatStatements(adapter, `Cold C=${concurrency}`, pgStatLogPath);
+
             allColdSamples.push(...coldRes.samples);
 
             const coldLatencies = coldRes.latencies.sort((a, b) => a - b);
@@ -523,6 +596,7 @@ async function runRealBench() {
                 eventLoopDelay: coldRes.eventLoopDelay,
                 poolStats: coldRes.poolStats,
                 dbActivity,
+                pgStatStatements: topStatements,
             };
 
             console.log(pc.dim(`    Cold Avg: ${coldAvg.toFixed(2)}ms | p50: ${coldP50.toFixed(2)}ms | p95: ${coldP95.toFixed(2)}ms | p99: ${coldP99.toFixed(2)}ms | Throughput: ${coldThroughput} req/sec (${coldLatencies.length} queries)`));
@@ -544,7 +618,50 @@ async function runRealBench() {
             reportData.cold[concurrency].stages = stageStats;
             reportData.cold[concurrency].docker = dockerStats;
 
+            // Collect slowest fts_corrected strictly from C=1 Cold and generate EXPLAIN (ANALYZE, BUFFERS) (#Turn17)
+            if (concurrency === 1) {
+                const c1Dict = coldRes.samples.filter(s => s.path === 'dictionary_fuzzy' && s.ftsCorrectedMs !== undefined);
+                c1Dict.sort((a, b) => (b.ftsCorrectedMs || 0) - (a.ftsCorrectedMs || 0));
+                reportData.slowestFtsCorrected = c1Dict.slice(0, 10).map(s => ({
+                    query: s.q,
+                    corrected: s.correctedQuery,
+                    minNdoc: s.minNdoc,
+                    orderBy: s.correctedOrderBy,
+                    ftsCorrectedMs: s.ftsCorrectedMs,
+                    totalMs: s.ms,
+                }));
+
+                const top3 = c1Dict.slice(0, 3);
+                let explainOut = `=== EXPLAIN (ANALYZE, BUFFERS) for Top-3 Slowest fts_corrected (C=1) ===\nDate: ${new Date().toISOString()}\n\n`;
+                for (let i = 0; i < top3.length; i++) {
+                    const item = top3[i];
+                    explainOut += `------------------------------------------------------------\n`;
+                    explainOut += `#${i + 1}: query="${item.q}", corrected="${item.correctedQuery}", ndoc=${item.minNdoc}, orderBy=${item.correctedOrderBy}, fts_ms=${item.ftsCorrectedMs}\n`;
+                    try {
+                        const orderExpr = item.correctedOrderBy === 'recency' ? '(hadiths.id + 0) DESC' : 'ts_rank(search_vector, q) DESC';
+                        const planRows = await adapter.query<{ 'QUERY PLAN': string }>(`
+                            EXPLAIN (ANALYZE, BUFFERS)
+                            WITH query AS (SELECT websearch_to_tsquery('english', $1) AS q)
+                            SELECT id, text
+                            FROM hadiths, query
+                            WHERE search_vector @@ q
+                            ORDER BY ${orderExpr}
+                            LIMIT 20
+                        `, [item.correctedQuery]);
+                        explainOut += planRows.map(r => r['QUERY PLAN']).join('\n') + '\n\n';
+                    } catch (e: any) {
+                        explainOut += `Error: ${e.message}\n\n`;
+                    }
+                }
+                const explainPath = path.resolve(__dirname, '../../bench/raw/explain_slowest_c1.log');
+                await fs.writeFile(explainPath, explainOut);
+                console.log(pc.green(`    ✅ Saved EXPLAIN plans for top-3 slowest C=1 queries to ${explainPath}`));
+            }
+
             if (!coldOnly) {
+                console.log(pc.yellow(`[${new Date().toISOString()}]   • Pausing 6s for cooldown...`));
+                await new Promise(r => setTimeout(r, 6000));
+
                 console.log(pc.yellow(`[${new Date().toISOString()}]   • Priming in-memory cache...`));
                 for (const q of queries) {
                     await hotEngine.search<Row>({ query: q.q, limit: 20, skipTotalCount: true });
@@ -585,21 +702,10 @@ async function runRealBench() {
             }
         }
 
-        // Top 10 slowest fts_corrected across Cold runs
-        reportSlowestFtsCorrected(allColdSamples, 10);
-        const slowestFts = allColdSamples
-            .filter(s => s.path === 'dictionary_fuzzy' && s.ftsCorrectedMs !== undefined)
-            .sort((a, b) => (b.ftsCorrectedMs || 0) - (a.ftsCorrectedMs || 0))
-            .slice(0, 10)
-            .map(s => ({
-                query: s.q,
-                corrected: s.correctedQuery,
-                minNdoc: s.minNdoc,
-                orderBy: s.correctedOrderBy,
-                ftsCorrectedMs: s.ftsCorrectedMs,
-                totalMs: s.ms,
-            }));
-        reportData.slowestFtsCorrected = slowestFts;
+        // Top slowest fts_corrected printed from C=1
+        if (reportData.slowestFtsCorrected.length > 0) {
+            reportSlowestFtsCorrected(reportData.slowestFtsCorrected as Sample[], 10);
+        }
 
         // --- PRINT FINAL REPORT ---
         console.log(`\n\n  ${pc.bold(pc.bgGreen(pc.black(' PERFORMANCE REPORT ')))} (Pool Max: 80)`);
