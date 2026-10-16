@@ -14,8 +14,9 @@ services:
       "-c", "maintenance_work_mem=512MB",
       "-c", "shared_buffers=1GB",
       "-c", "work_mem=64MB",
-      "-c", "max_wal_size=2GB",
-      "-c", "checkpoint_timeout=15min"
+      "-c", "checkpoint_timeout=15min",
+      "-c", "shared_preload_libraries=pg_stat_statements",
+      "-c", "pg_stat_statements.track=all"
     ]
     ports:
       - "5433:5432"

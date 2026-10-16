@@ -67,10 +67,10 @@ async function seed() {
 
     console.log(`📦 Importing ${ROWS.toLocaleString()} rows from CSV using COPY...`);
 
-    // Use COPY command for high-speed import - the file is mounted to /var/lib/postgresql/import/headlines.csv
+    // Use COPY command for high-speed import - the file is mounted to /var/lib/postgresql/import/headlines_en.csv
     await pool.query(`
         COPY hadiths(id, text, source)
-        FROM '/var/lib/postgresql/import/headlines.csv'
+        FROM '/var/lib/postgresql/import/headlines_en.csv'
         DELIMITER ','
         CSV HEADER;
     `);

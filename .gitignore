@@ -10,4 +10,5 @@ portal/
 *.csv
 bench-logs.txt
 chat
-*.cpuprofile
+*.cpuprofile
+!bench/raw/*.cpuprofile
