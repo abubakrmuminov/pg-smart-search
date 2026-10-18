@@ -1,16 +1,15 @@
 import { Pool } from 'pg';
 import { performance } from 'perf_hooks';
+import * as fs from 'fs';
+import * as path from 'path';
 import { QueryProcessor } from '../src/core/query-processor';
+import { TrigramSearchEngine, SearchTier } from '../src/engines/trigram-engine';
+import { PgAdapter } from '../src/adapters/pg-adapter';
 
 interface Sample {
     original: string;
     typo: string;
     type: string;
-}
-
-interface Candidate {
-    word: string;
-    ndoc: number;
 }
 
 function generateTypoEn(word: string, seed: number): { typo: string; type: string } {
@@ -59,51 +58,49 @@ function generateTypoEn(word: string, seed: number): { typo: string; type: strin
 
 function generateTypo2En(word: string, seed: number): { typo: string; type: string } {
     let current = word;
-    // Step 1: first edit
     const first = generateTypoEn(current, seed);
     current = first.typo;
-    // Step 2: second edit
     const second = generateTypoEn(current, seed + 17);
     return { typo: second.typo, type: `${first.type}+${second.type}` };
 }
 
-
-
-// Generate symmetric delete variants for token on client: token itself + 1-deletions + transpositions
-function generateSymSpellVariants(token: string): string[] {
-    const set = new Set<string>();
-    set.add(token);
-    const len = token.length;
-
-    // 1-character deletions
-    for (let i = 0; i < len; i++) {
-        const del = token.slice(0, i) + token.slice(i + 1);
-        if (del.length >= 2) set.add(del);
-    }
-
-    // Adjacent transpositions
-    for (let i = 0; i < len - 1; i++) {
-        const trans = token.slice(0, i) + token[i + 1] + token[i] + token.slice(i + 2);
-        set.add(trans);
-    }
-
-    return Array.from(set);
-}
-
 async function run() {
     const pool = new Pool({
-        host: 'localhost',
-        port: 5433,
-        user: 'bench',
-        password: 'bench',
-        database: 'bench',
+        host: process.env.PG_HOST || 'localhost',
+        port: Number(process.env.PG_PORT) || 5433,
+        user: process.env.PG_USER || 'bench',
+        password: process.env.PG_PASSWORD || 'bench',
+        database: process.env.PG_DATABASE || 'bench',
+    });
+
+    const adapter = new PgAdapter({
+        host: process.env.PG_HOST || 'localhost',
+        port: Number(process.env.PG_PORT) || 5433,
+        user: process.env.PG_USER || 'bench',
+        password: process.env.PG_PASSWORD || 'bench',
+        database: process.env.PG_DATABASE || 'bench',
+        max: 10,
+    });
+
+    const engine = new TrigramSearchEngine(adapter, {
+        tableName: 'hadiths',
+        searchColumns: ['text'],
+        idColumn: 'id',
+        ftsColumn: 'search_vector',
+        tier: SearchTier.STANDARD,
+        dictionary: {
+            table: 'hadiths_words',
+            deletesTable: 'hadiths_words_deletes',
+            lexemeTable: 'hadiths_lexemes',
+            minNdoc: 2,
+        },
     });
 
     const client = await pool.connect();
 
     try {
         console.log('='.repeat(80));
-        console.log('🔬 EVALUATION: SYMSPELL SYMMETRIC DELETE VS EDIT-1 B-TREE ON TRAIN/TEST (500/500)');
+        console.log('🔬 EVALUATION: SYMSPELL SYMMETRIC DELETE (SDK) VS GIN TRIGRAM + OSA ON EDIT-2');
         console.log('='.repeat(80));
 
         // Ensure hadiths_words_deletes table exists
@@ -181,58 +178,22 @@ async function run() {
 
         console.log(`Split: ${trainSet.length} train / ${testSet.length} test / ${edit2Samples.length} edit-2.\n`);
 
-        // Evaluator function for SymSpell
-        const evaluateSymSpell = async (dataset: Sample[], name: string) => {
+        // Evaluator function calling TrigramSearchEngine SDK directly
+        const evaluateSymSpellSDK = async (dataset: Sample[], name: string) => {
             let hits = 0;
             let lexHits = 0;
             const latencies: number[] = [];
             let variantCountTotal = 0;
 
             for (const s of dataset) {
-                const t0 = performance.now();
-                const variants = generateSymSpellVariants(s.typo);
+                const variants = QueryProcessor.generateSymSpellVariants(s.typo);
                 variantCountTotal += variants.length;
 
-                // Query hadiths_words_deletes
-                const res = await client.query<{ word: string; ndoc: number }>(
-                    `SELECT DISTINCT word, ndoc 
-                     FROM hadiths_words_deletes 
-                     WHERE delete_variant = ANY($1::text[]) AND ndoc >= 2`,
-                    [variants]
-                );
-
-                let candidates: Candidate[] = res.rows.map(r => ({ word: r.word, ndoc: Number(r.ndoc) }));
-
-                // GIN Fallback if 0 candidates
-                if (candidates.length === 0 && s.typo.length >= 3) {
-                    const threshold = s.typo.length <= 6 ? 0.2 : 0.3;
-                    const ginRes = await client.query<{ word: string; ndoc: number }>(
-                        `SELECT word, ndoc
-                         FROM hadiths_words
-                         WHERE word % $1 AND abs(length(word) - length($1)) <= 2 AND ndoc >= 2
-                         ORDER BY similarity(word, $1) DESC
-                         LIMIT 30`,
-                        [s.typo],
-                    );
-                    candidates = ginRes.rows.map(r => ({ word: r.word, ndoc: Number(r.ndoc) }));
-                }
-
-                // OSA Rerank
-                const maxOsa = s.typo.length <= 4 ? 1 : 2;
-                const scored = candidates
-                    .map(c => ({
-                        ...c,
-                        osa: QueryProcessor.osaDistance(s.typo, c.word),
-                    }))
-                    .filter(c => c.osa <= maxOsa);
-
-                scored.sort((a, b) => {
-                    if (a.osa !== b.osa) return a.osa - b.osa;
-                    return b.ndoc - a.ndoc;
-                });
-
+                const t0 = performance.now();
+                const outcome = await engine.lookupDictionaryCorrection(s.typo, { query: s.typo, language: 'english' });
                 latencies.push(performance.now() - t0);
-                const suggested = scored[0]?.word || null;
+
+                const suggested = outcome?.correctedQuery || null;
 
                 if (suggested === s.original) {
                     hits++;
@@ -257,14 +218,73 @@ async function run() {
             };
         };
 
-        console.log('Running Train Set (500)...');
-        const trainResult = await evaluateSymSpell(trainSet, 'Train Set (500)');
+        // Evaluator function for classic GIN Trigram (% similarity) + client-side OSA
+        const evaluateGinTrigramOSA = async (dataset: Sample[], name: string) => {
+            let hits = 0;
+            let lexHits = 0;
+            const latencies: number[] = [];
 
-        console.log('Running Test Set (500)...');
-        const testResult = await evaluateSymSpell(testSet, 'Test Set (500)');
+            for (const s of dataset) {
+                const t0 = performance.now();
+                const threshold = s.typo.length <= 6 ? 0.2 : 0.3;
+                const ginRes = await client.query<{ word: string; ndoc: number; sim: number }>(
+                    `SELECT word, ndoc, similarity(word, $1) as sim
+                     FROM hadiths_words
+                     WHERE word % $1 AND abs(length(word) - length($1)) <= 2 AND ndoc >= 2
+                     ORDER BY similarity(word, $1) DESC
+                     LIMIT 30`,
+                    [s.typo]
+                );
 
-        console.log('Running Edit-2 Set (200)...');
-        const edit2Result = await evaluateSymSpell(edit2Samples, 'Edit-2 Set (200)');
+                const scored = ginRes.rows
+                    .map(c => ({
+                        ...c,
+                        osa: QueryProcessor.osaDistance(s.typo, c.word),
+                    }))
+                    .filter(c => c.osa <= 2);
+
+                scored.sort((a, b) => {
+                    if (a.osa !== b.osa) return a.osa - b.osa;
+                    if (b.ndoc !== a.ndoc) return b.ndoc - a.ndoc;
+                    return b.sim - a.sim;
+                });
+
+                latencies.push(performance.now() - t0);
+                const suggested = scored[0]?.word || null;
+
+                if (suggested === s.original) {
+                    hits++;
+                    lexHits++;
+                } else if (suggested) {
+                    const lex = await client.query("SELECT to_tsvector('english', $1) = to_tsvector('english', $2) as match", [suggested, s.original]);
+                    if (lex.rows[0]?.match) lexHits++;
+                }
+            }
+
+            latencies.sort((a, b) => a - b);
+            return {
+                name,
+                top1Raw: hits,
+                top1RawPct: ((hits / dataset.length) * 100).toFixed(2),
+                top1Lex: lexHits,
+                top1LexPct: ((lexHits / dataset.length) * 100).toFixed(2),
+                avgVariants: '       -    ',
+                p50: latencies[Math.floor(latencies.length * 0.5)].toFixed(2),
+                p95: latencies[Math.floor(latencies.length * 0.95)].toFixed(2),
+            };
+        };
+
+        console.log('Running Train Set (500) via SDK...');
+        const trainResult = await evaluateSymSpellSDK(trainSet, 'Train Set (500)');
+
+        console.log('Running Test Set (500) via SDK...');
+        const testResult = await evaluateSymSpellSDK(testSet, 'Test Set (500)');
+
+        console.log('Running Edit-2 Set (200) via SymSpell SDK...');
+        const edit2Result = await evaluateSymSpellSDK(edit2Samples, 'Edit-2 Set (200)');
+
+        console.log('Running Edit-2 Set (200) via GIN Trigram + OSA...');
+        const edit2GinResult = await evaluateGinTrigramOSA(edit2Samples, 'Edit-2 (GIN+OSA)');
 
         const out = [
             '='.repeat(80),
@@ -275,11 +295,11 @@ async function run() {
             `${trainResult.name.padEnd(17)} | ${trainResult.top1Raw}/500 (${trainResult.top1RawPct}%) | ${trainResult.top1Lex}/500 (${trainResult.top1LexPct}%) | ${trainResult.avgVariants.padStart(12)} | ${trainResult.p50.padStart(9)}ms | ${trainResult.p95.padStart(9)}ms`,
             `${testResult.name.padEnd(17)} | ${testResult.top1Raw}/500 (${testResult.top1RawPct}%) | ${testResult.top1Lex}/500 (${testResult.top1LexPct}%) | ${testResult.avgVariants.padStart(12)} | ${testResult.p50.padStart(9)}ms | ${testResult.p95.padStart(9)}ms`,
             `${edit2Result.name.padEnd(17)} | ${edit2Result.top1Raw}/200 (${edit2Result.top1RawPct}%) | ${edit2Result.top1Lex}/200 (${edit2Result.top1LexPct}%) | ${edit2Result.avgVariants.padStart(12)} | ${edit2Result.p50.padStart(9)}ms | ${edit2Result.p95.padStart(9)}ms`,
+            `${edit2GinResult.name.padEnd(17)} | ${edit2GinResult.top1Raw}/200 (${edit2GinResult.top1RawPct}%) | ${edit2GinResult.top1Lex}/200 (${edit2GinResult.top1LexPct}%) | ${edit2GinResult.avgVariants.padStart(12)} | ${edit2GinResult.p50.padStart(9)}ms | ${edit2GinResult.p95.padStart(9)}ms`,
             '='.repeat(80)
         ].join('\n');
 
         console.log('\n' + out);
-        const fs = require('fs');
         fs.writeFileSync('bench/raw/eval_symspell_edit2.log', out + '\n', 'utf-8');
         console.log('Saved to bench/raw/eval_symspell_edit2.log');
 

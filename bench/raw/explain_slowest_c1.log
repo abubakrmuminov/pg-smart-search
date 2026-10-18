@@ -1,63 +1,63 @@
 === EXPLAIN (ANALYZE, BUFFERS) for Top-3 Slowest fts_corrected (C=1) ===
-Date: 2026-10-18T15:09:31.404Z
+Date: 2026-10-18T18:13:33.645Z
 
 ------------------------------------------------------------
-#1: query="changnig", corrected="changing", ndoc=360, orderBy=relevance, fts_ms=36.6
-Limit  (cost=17621.52..17621.57 rows=20 width=48) (actual time=25.535..25.541 rows=20 loops=1)
-  Buffers: shared hit=7467
-  ->  Sort  (cost=17621.52..17647.69 rows=10467 width=48) (actual time=25.532..25.535 rows=20 loops=1)
-        Sort Key: (ts_rank(hadiths.search_vector, '''chang'''::tsquery)) DESC
-        Sort Method: top-N heapsort  Memory: 27kB
-        Buffers: shared hit=7467
-        ->  Bitmap Heap Scan on hadiths  (cost=84.41..17343.00 rows=10467 width=48) (actual time=6.930..22.287 rows=9787 loops=1)
-              Recheck Cond: (search_vector @@ '''chang'''::tsquery)
-              Heap Blocks: exact=7459
-              Buffers: shared hit=7467
-              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..81.79 rows=10467 width=0) (actual time=5.094..5.094 rows=9787 loops=1)
-                    Index Cond: (search_vector @@ '''chang'''::tsquery)
-                    Buffers: shared hit=8
+#1: query="hopipng", corrected="hoping", ndoc=536, orderBy=recency, fts_ms=23.88
+Limit  (cost=14041.20..14041.25 rows=20 width=48) (actual time=23.664..23.672 rows=20 loops=1)
+  Buffers: shared hit=5612
+  ->  Sort  (cost=14041.20..14057.95 rows=6700 width=48) (actual time=23.660..23.664 rows=20 loops=1)
+        Sort Key: ((hadiths.id + 0)) DESC
+        Sort Method: top-N heapsort  Memory: 29kB
+        Buffers: shared hit=5612
+        ->  Bitmap Heap Scan on hadiths  (cost=60.51..13862.92 rows=6700 width=48) (actual time=4.910..19.727 rows=6890 loops=1)
+              Recheck Cond: (search_vector @@ '''hope'''::tsquery)
+              Heap Blocks: exact=5605
+              Buffers: shared hit=5612
+              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..58.83 rows=6700 width=0) (actual time=3.539..3.540 rows=6890 loops=1)
+                    Index Cond: (search_vector @@ '''hope'''::tsquery)
+                    Buffers: shared hit=7
 Planning:
   Buffers: shared hit=1
-Planning Time: 0.446 ms
-Execution Time: 25.783 ms
+Planning Time: 0.500 ms
+Execution Time: 23.949 ms
 
 ------------------------------------------------------------
-#2: query="asutralia", corrected="australia", ndoc=9978, orderBy=recency, fts_ms=34.35
-Limit  (cost=17813.43..17813.48 rows=20 width=48) (actual time=29.160..29.252 rows=20 loops=1)
-  Buffers: shared hit=7364
-  ->  Sort  (cost=17813.43..17840.27 rows=10733 width=48) (actual time=29.154..29.239 rows=20 loops=1)
+#2: query="trdaing", corrected="trading", ndoc=1228, orderBy=recency, fts_ms=17.55
+Limit  (cost=11572.83..11572.88 rows=20 width=48) (actual time=12.123..12.129 rows=20 loops=1)
+  Buffers: shared hit=3609
+  ->  Sort  (cost=11572.83..11585.08 rows=4900 width=48) (actual time=12.121..12.123 rows=20 loops=1)
         Sort Key: ((hadiths.id + 0)) DESC
         Sort Method: top-N heapsort  Memory: 30kB
-        Buffers: shared hit=7364
-        ->  Bitmap Heap Scan on hadiths  (cost=85.81..17527.83 rows=10733 width=48) (actual time=6.075..21.550 rows=11428 loops=1)
-              Recheck Cond: (search_vector @@ '''australia'''::tsquery)
-              Heap Blocks: exact=7356
-              Buffers: shared hit=7364
-              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..83.12 rows=10733 width=0) (actual time=4.199..4.200 rows=11428 loops=1)
-                    Index Cond: (search_vector @@ '''australia'''::tsquery)
-                    Buffers: shared hit=8
+        Buffers: shared hit=3609
+        ->  Bitmap Heap Scan on hadiths  (cost=46.93..11442.44 rows=4900 width=48) (actual time=2.966..10.451 rows=4198 loops=1)
+              Recheck Cond: (search_vector @@ '''trade'''::tsquery)
+              Heap Blocks: exact=3602
+              Buffers: shared hit=3609
+              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..45.71 rows=4900 width=0) (actual time=2.122..2.123 rows=4198 loops=1)
+                    Index Cond: (search_vector @@ '''trade'''::tsquery)
+                    Buffers: shared hit=7
 Planning:
   Buffers: shared hit=1
-Planning Time: 0.348 ms
-Execution Time: 29.727 ms
+Planning Time: 0.494 ms
+Execution Time: 12.666 ms
 
 ------------------------------------------------------------
-#3: query="asutralia", corrected="australia", ndoc=9978, orderBy=recency, fts_ms=32.43
-Limit  (cost=17813.43..17813.48 rows=20 width=48) (actual time=22.557..22.562 rows=20 loops=1)
-  Buffers: shared hit=7364
-  ->  Sort  (cost=17813.43..17840.27 rows=10733 width=48) (actual time=22.555..22.557 rows=20 loops=1)
+#3: query="recrods", corrected="records", ndoc=1079, orderBy=recency, fts_ms=17.37
+Limit  (cost=13712.58..13712.63 rows=20 width=48) (actual time=14.398..14.404 rows=20 loops=1)
+  Buffers: shared hit=5021
+  ->  Sort  (cost=13712.58..13728.66 rows=6433 width=48) (actual time=14.395..14.398 rows=20 loops=1)
         Sort Key: ((hadiths.id + 0)) DESC
-        Sort Method: top-N heapsort  Memory: 30kB
-        Buffers: shared hit=7364
-        ->  Bitmap Heap Scan on hadiths  (cost=85.81..17527.83 rows=10733 width=48) (actual time=5.900..18.190 rows=11428 loops=1)
-              Recheck Cond: (search_vector @@ '''australia'''::tsquery)
-              Heap Blocks: exact=7356
-              Buffers: shared hit=7364
-              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..83.12 rows=10733 width=0) (actual time=4.063..4.064 rows=11428 loops=1)
-                    Index Cond: (search_vector @@ '''australia'''::tsquery)
-                    Buffers: shared hit=8
+        Sort Method: top-N heapsort  Memory: 29kB
+        Buffers: shared hit=5021
+        ->  Bitmap Heap Scan on hadiths  (cost=59.11..13541.40 rows=6433 width=48) (actual time=3.495..11.876 rows=5977 loops=1)
+              Recheck Cond: (search_vector @@ '''record'''::tsquery)
+              Heap Blocks: exact=5014
+              Buffers: shared hit=5021
+              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..57.50 rows=6433 width=0) (actual time=2.373..2.373 rows=5977 loops=1)
+                    Index Cond: (search_vector @@ '''record'''::tsquery)
+                    Buffers: shared hit=7
 Planning:
   Buffers: shared hit=1
-Planning Time: 0.290 ms
-Execution Time: 22.825 ms
+Planning Time: 0.333 ms
+Execution Time: 14.907 ms
 

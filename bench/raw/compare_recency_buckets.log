@@ -1,105 +1,41 @@
-
-======================================================
-Bucket: 3k | Word: 'japan' | ndoc: 3001
-======================================================
-
---- Plan A: ORDER BY (id + 0) DESC (Bitmap Scan + Sort) ---
-Limit  (cost=7485.35..7485.40 rows=20 width=133) (actual time=8.535..8.541 rows=20 loops=1)
-  Buffers: shared hit=2419
-  ->  Sort  (cost=7485.35..7492.02 rows=2667 width=133) (actual time=8.533..8.536 rows=20 loops=1)
-        Sort Key: ((id + 0)) DESC
-        Sort Method: top-N heapsort  Memory: 35kB
-        Buffers: shared hit=2419
-        ->  Bitmap Heap Scan on hadiths  (cost=31.08..7414.38 rows=2667 width=133) (actual time=2.161..6.780 rows=3001 loops=1)
-              Recheck Cond: (search_vector @@ '''japan'''::tsquery)
-              Heap Blocks: exact=2414
-              Buffers: shared hit=2419
-              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..30.42 rows=2667 width=0) (actual time=1.625..1.626 rows=3001 loops=1)
-                    Index Cond: (search_vector @@ '''japan'''::tsquery)
-                    Buffers: shared hit=5
-Planning:
-  Buffers: shared hit=1
-Planning Time: 0.439 ms
-Execution Time: 8.777 ms
-
---- Plan B: ORDER BY id DESC (Index Scan Backward on PK) ---
-Limit  (cost=0.42..363.54 rows=20 width=129) (actual time=9.387..215.283 rows=20 loops=1)
-  Buffers: shared hit=114 read=322
-  ->  Index Scan Backward using hadiths_pkey on hadiths  (cost=0.42..48422.27 rows=2667 width=129) (actual time=9.384..215.242 rows=20 loops=1)
-        Filter: (search_vector @@ '''japan'''::tsquery)
-        Rows Removed by Filter: 14905
-        Buffers: shared hit=114 read=322
-Planning:
-  Buffers: shared hit=1
-Planning Time: 0.488 ms
-Execution Time: 215.363 ms
-
-======================================================
-Bucket: 10k | Word: 'mine' | ndoc: 9901
-======================================================
-
---- Plan A: ORDER BY (id + 0) DESC (Bitmap Scan + Sort) ---
-Limit  (cost=18088.29..18088.34 rows=20 width=133) (actual time=26.322..26.330 rows=20 loops=1)
-  Buffers: shared hit=7201
-  ->  Sort  (cost=18088.29..18116.04 rows=11100 width=133) (actual time=26.320..26.324 rows=20 loops=1)
-        Sort Key: ((id + 0)) DESC
-        Sort Method: top-N heapsort  Memory: 35kB
-        Buffers: shared hit=7201
-        ->  Bitmap Heap Scan on hadiths  (cost=91.86..17792.92 rows=11100 width=133) (actual time=6.283..20.305 rows=9901 loops=1)
-              Recheck Cond: (search_vector @@ '''mine'''::tsquery)
-              Heap Blocks: exact=7193
-              Buffers: shared hit=7201
-              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..89.08 rows=11100 width=0) (actual time=4.515..4.516 rows=9901 loops=1)
-                    Index Cond: (search_vector @@ '''mine'''::tsquery)
-                    Buffers: shared hit=8
-Planning:
-  Buffers: shared hit=1
-Planning Time: 0.345 ms
-Execution Time: 26.704 ms
-
---- Plan B: ORDER BY id DESC (Index Scan Backward on PK) ---
-Limit  (cost=0.42..87.67 rows=20 width=129) (actual time=0.204..1.087 rows=20 loops=1)
-  Buffers: shared hit=52
-  ->  Index Scan Backward using hadiths_pkey on hadiths  (cost=0.42..48422.27 rows=11100 width=129) (actual time=0.202..1.082 rows=20 loops=1)
-        Filter: (search_vector @@ '''mine'''::tsquery)
-        Rows Removed by Filter: 1595
-        Buffers: shared hit=52
-Planning:
-  Buffers: shared hit=1
-Planning Time: 0.615 ms
-Execution Time: 1.175 ms
-
-======================================================
-Bucket: 30k+ | Word: 'polic' | ndoc: 33214
-======================================================
-
---- Plan A: ORDER BY (id + 0) DESC (Bitmap Scan + Sort) ---
-Limit  (cost=22215.90..22215.95 rows=20 width=133) (actual time=60.427..60.433 rows=20 loops=1)
-  Buffers: shared hit=12024
-  ->  Sort  (cost=22215.90..22301.65 rows=34300 width=133) (actual time=60.425..60.427 rows=20 loops=1)
-        Sort Key: ((id + 0)) DESC
-        Sort Method: top-N heapsort  Memory: 35kB
-        Buffers: shared hit=12024
-        ->  Bitmap Heap Scan on hadiths  (cost=246.66..21303.19 rows=34300 width=133) (actual time=12.840..41.666 rows=33214 loops=1)
-              Recheck Cond: (search_vector @@ '''polic'''::tsquery)
-              Heap Blocks: exact=12013
-              Buffers: shared hit=12024
-              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..238.08 rows=34300 width=0) (actual time=9.217..9.217 rows=33214 loops=1)
-                    Index Cond: (search_vector @@ '''polic'''::tsquery)
-                    Buffers: shared hit=11
-Planning:
-  Buffers: shared hit=1
-Planning Time: 0.361 ms
-Execution Time: 60.782 ms
-
---- Plan B: ORDER BY id DESC (Index Scan Backward on PK) ---
-Limit  (cost=0.42..28.66 rows=20 width=129) (actual time=0.091..0.328 rows=20 loops=1)
-  Buffers: shared hit=20
-  ->  Index Scan Backward using hadiths_pkey on hadiths  (cost=0.42..48422.27 rows=34300 width=129) (actual time=0.089..0.323 rows=20 loops=1)
-        Filter: (search_vector @@ '''polic'''::tsquery)
-        Rows Removed by Filter: 513
-        Buffers: shared hit=20
-Planning:
-  Buffers: shared hit=1
-Planning Time: 0.364 ms
-Execution Time: 0.391 ms
+===============================================================================================
+📊 BENCHMARK RESULTS: ALL 30 ULTRA-FREQUENT LEXEMES (ndoc >= 10,000 & ndoc_recent >= 20)
+===============================================================================================
+Lexeme       |   ndoc | recent | PK scan (id DESC) | GIN ((id+0) DESC) | Speedup | PK Plan
+-----------------------------------------------------------------------------------------------
+polic        |  33214 |   1433 |           5.55 ms |        2476.33 ms |  446.1x | Limit
+man          |  26677 |   1487 |           0.58 ms |        1065.01 ms | 1820.5x | Limit
+new          |  26134 |   1655 |           1.02 ms |         631.43 ms |  620.9x | Limit
+plan         |  20907 |    718 |           1.65 ms |         372.02 ms |  226.0x | Limit
+say          |  20859 |   1724 |           0.65 ms |         251.54 ms |  388.8x | Limit
+council      |  17821 |    629 |           1.36 ms |         124.98 ms |   92.2x | Limit
+govt         |  17533 |     97 |           9.58 ms |         124.92 ms |   13.0x | Limit
+charg        |  17461 |    854 |           0.51 ms |         117.29 ms |  230.9x | Limit
+call         |  17188 |    825 |           1.02 ms |          91.68 ms |   89.6x | Limit
+us           |  15590 |    657 |           1.17 ms |          76.35 ms |   65.1x | Limit
+fire         |  15399 |    740 |           0.75 ms |          64.25 ms |   85.7x | Limit
+interview    |  15197 |    267 |           5.50 ms |          34.24 ms |    6.2x | Limit
+court        |  15058 |    744 |           0.47 ms |          45.95 ms |   96.7x | Limit
+win          |  14704 |    912 |           0.70 ms |          46.21 ms |   66.3x | Limit
+back         |  14463 |    563 |           1.10 ms |          44.16 ms |   40.1x | Limit
+kill         |  13523 |    577 |           1.24 ms |          33.82 ms |   27.4x | Limit
+report       |  13023 |    624 |           0.70 ms |          35.35 ms |   50.4x | Limit
+urg          |  12877 |    321 |           1.56 ms |          36.29 ms |   23.3x | Limit
+fund         |  12353 |    554 |           0.99 ms |          41.72 ms |   42.0x | Limit
+face         |  12246 |    506 |           1.89 ms |          47.99 ms |   25.4x | Limit
+crash        |  12033 |    531 |           0.99 ms |          55.42 ms |   55.9x | Limit
+death        |  12017 |    611 |           2.29 ms |          48.03 ms |   21.0x | Limit
+warn         |  11897 |    448 |           1.79 ms |          31.79 ms |   17.7x | Limit
+water        |  11700 |    418 |           1.14 ms |          29.80 ms |   26.1x | Limit
+australia    |  11428 |   1208 |           0.50 ms |          28.77 ms |   57.8x | Limit
+get          |  11308 |    470 |           0.90 ms |          28.83 ms |   31.9x | Limit
+nsw          |  11075 |    875 |           0.76 ms |          24.25 ms |   32.0x | Limit
+qld          |  10632 |    427 |           1.11 ms |          25.52 ms |   23.0x | Limit
+attack       |  10342 |    511 |           0.99 ms |          27.62 ms |   28.0x | Limit
+take         |  10144 |    500 |           1.15 ms |          26.74 ms |   23.2x | Limit
+-----------------------------------------------------------------------------------------------
+SUMMARY PERCENTILES:
+PK Scan (id DESC):      min = 0.47 ms | p50 = 1.10 ms | p95 = 5.55 ms | p99 = 9.58 ms | max = 9.58 ms
+GIN Bitmap ((id+0) DESC): min = 24.25 ms | p50 = 46.21 ms | p95 = 1065.01 ms | p99 = 2476.33 ms | max = 2476.33 ms
+Max PK Scan Latency < 10 ms check: PASSED (actual max: 9.58 ms)
+===============================================================================================
