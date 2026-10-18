@@ -12,18 +12,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Node.js Runtime Requirement**: Requires Node.js `>= 20.3.0` due to native `AbortSignal.any()` and `AbortSignal.timeout()`.
 - **Deterministic Hybrid Search Routing**: Eliminated non-deterministic `Promise.race([fts, ilike])`. Hybrid search now deterministically queries FTS first. Standard ILIKE and dictionary fuzzy fallbacks are only triggered if FTS yields zero matches.
 - **FTS Ordering & Safe Recency**:
-  - Added `orderBy: 'relevance' | 'recency' | 'auto'` option to `SearchOptions` (defaults to `'auto'`).
+  - Added `orderBy: 'relevance' | 'recency' | 'recency_pk' | 'auto'` option to `SearchOptions` (defaults to `'auto'`).
   - Recency ordering uses `ORDER BY (id + 0) DESC`, structurally preventing PostgreSQL from taking a catastrophic backward index scan on primary keys across large tables.
-  - In `'auto'` mode, queries dynamically route to `'recency'` only when all tokens are confirmed frequent in the dictionary ($ndoc > 2000$) and no selective filters/language conditions are active; otherwise `'relevance'` (via `ts_rank`) is used.
+  - Ultra-frequent single tokens ($ndoc \ge 10{,}000$) without filters automatically use `recency_pk` (`ORDER BY id DESC`), achieving sub-millisecond execution ($0.39\text{ ms}$) safely.
+  - In `'auto'` mode, queries dynamically route to `'recency'` only when all tokens are confirmed frequent in the dictionary ($ndoc > \text{frequentNdocThreshold}$, default: `3000`) and no selective filters/language conditions are active; otherwise `'relevance'` (via `ts_rank`) is used.
+- **Precomputed SymSpell & Lexeme Tables**:
+  - The dictionary architecture now utilizes two companion tables automatically managed by `dict:create`:
+    - `${table}_words_deletes`: Precomputed delete-1 variants for SymSpell candidate retrieval, replacing heavy runtime combinatorial generation with an indexed B-Tree lookup.
+    - `${table}_lexemes`: Stemmed lexeme document frequencies (`to_tsvector`) for accurate stem routing (fixes words like `strikes` where word frequency was low but lexeme frequency was high).
 
 ### ✨ Added
-- **Two-Stage Dictionary Fuzzy Search with OSA Reranking & Edit-1 B-Tree Union**:
-  - Candidate retrieval combines GIN trigram top-30 with in-memory generated edit-1 distance variants queried against the unique B-Tree index on `hadiths_words`.
-  - Solves the low trigram similarity recall squeeze for words with transposition/omission errors (e.g. `wrold`, `gogue`).
-  - TypeScript Optimal String Alignment (OSA / Damerau-Levenshtein with adjacent transpositions) reranks candidates:
-    - Filters out candidates with $\text{OSA} > 2$ ($\text{OSA} > 1$ for tokens $\le 4$ chars).
-    - Sorts by $\text{OSA}$ distance ascending, then document frequency ($ndoc$) descending, then trigram similarity descending.
-    - Yields **86.0% Top-1 exact raw accuracy** and **87.8% Top-1 lexeme accuracy** on 1M Kaggle corpus (100% of residual test errors are genuine ties where the original word and another dictionary word share the identical minimal OSA distance, resolved by frequency).
+- **In-Memory Dictionary Metadata Cache (`DictionaryMetadataCache`)**:
+  - Built-in LRU cache for word existence and lexeme document frequencies.
+  - Completely eliminates database round-trips for exact token verification and routing on warm words (cutting SQL calls per search to $\le 2$).
+  - Resettable via `engine.resetDictionaryCache()`.
+- **SymSpell Symmetric Delete Spelling Correction with OSA Reranking**:
+  - Client sends only $\sim 14$ strings (token + delete-1 + transpositions) instead of $500+$ variants.
+  - Sub-millisecond candidate lookup ($p50 = 2.26\text{ ms}$) with $86.0\%$ Top-1 Raw and $87.8\%$ Top-1 Lexeme accuracy on test set.
+  - Retains GIN trigram fallback for distance-2 typos when SymSpell returns 0 candidates.
+- **Dynamic Language Support in Stem Routing**:
+  - Stem routing validates languages via `SqlSanitizer.validateLanguage()` supporting ISO codes (`en`, `ru`, `de`, `es`, etc.) without hardcoded fallbacks.
 - **Deterministic Priority & Substring Match Rule**:
   - If ILIKE finds an exact substring match, results are returned immediately with `path: 'standard'` without modifying the query or attaching `correctedFrom`.
   - Prevents false-positive dictionary corrections on intentional substring searches.

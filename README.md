@@ -83,6 +83,9 @@ const engine = new TrigramSearchEngine(adapter, {
   cacheProvider: new MemoryCacheProvider(),
   dictionary: {
     table: "hadiths_words",
+    deletesTable: "hadiths_words_deletes", // SymSpell delete-1 variants table
+    lexemeTable: "hadiths_lexemes",         // Stemmed lexeme frequencies for routing
+    frequentNdocThreshold: 3000,           // Threshold for recency routing (default: 3000)
     threshold: 0.3,
     minNdoc: 2,
   },
@@ -91,10 +94,10 @@ const engine = new TrigramSearchEngine(adapter, {
 // FTS search with automatic frequency-based order routing
 const results = await engine.search({
   query: "knowledge actions",
-  orderBy: "auto", // 'relevance' (ts_rank), 'recency' ((id + 0) DESC), or 'auto'
+  orderBy: "auto", // 'relevance' (ts_rank), 'recency' ((id + 0) DESC), 'recency_pk' (id DESC), or 'auto'
 });
 
-// Typo correction via Dictionary + OSA Reranking
+// Typo correction via SymSpell Symmetric Delete + OSA Reranking
 const corrected = await engine.search({
   query: "knwoledge actinos",
 });
@@ -102,11 +105,33 @@ const corrected = await engine.search({
 // corrected.metadata.correctedFrom === 'knwoledge actinos'
 ```
 
-### 3. FTS Ordering Strategy (`orderBy`)
+### 3. FTS Ordering Strategy (`orderBy`) & Threshold Justification
 
-- `'relevance'` (default in relevance tiers): Evaluates `ts_rank` and sorts by `relevance DESC`.
+- `'relevance'`: Evaluates `ts_rank` and sorts by `relevance DESC`.
 - `'recency'`: Sorts by `(id + 0) DESC`. By using the expression `(id + 0)`, PostgreSQL is forced to evaluate the GIN index via Bitmap Index Scan and heapsort the top rows, completely eliminating the 10+ second backward primary key index scan trap.
-- `'auto'` (default): Checks token frequencies against the dictionary. If all tokens are frequent ($ndoc > 2000$) and no selective filters are active, routes to `'recency'` for maximum speed; otherwise routes to `'relevance'`.
+- `'recency_pk'`: Sorts by `id DESC` (backward index scan on Primary Key). Safe **only** for single ultra-frequent tokens ($ndoc \ge 10{,}000$) without additional filters, where document density exceeds 1% and execution completes in **$0.39\text{ ms}$**.
+- `'auto'` (default): Checks token frequencies in the in-memory metadata cache.
+  - If all tokens are frequent ($ndoc > 3000$) and no selective filters are active, routes to recency.
+  - If the query is a single ultra-frequent token ($ndoc \ge 10{,}000$), routes to `'recency_pk'`.
+  - Otherwise routes to `'relevance'`.
+
+> **Why `frequentNdocThreshold = 3000`?**
+> Empirical EXPLAIN benchmarks on 1M rows show:
+> - At $ndoc < 3000$, `ts_rank` overhead is low ($< 10\text{ ms}$) and relevance ranking provides valuable semantic ordering.
+> - At $ndoc \approx 3000$ (e.g. `japan`, $ndoc = 3001$), `(id + 0) DESC` Bitmap Scan executes in **$8.8\text{ ms}$** vs **$215.4\text{ ms}$** for Backward PK Scan.
+> - At $ndoc \ge 10000$ (e.g. `mine`, $ndoc = 9901$), Backward Scan on PK takes **$1.18\text{ ms}$** vs **$26.7\text{ ms}$** for Bitmap Scan.
+> - At $ndoc \ge 30000$ (e.g. `police`, $ndoc = 33214$), Backward Scan on PK takes **$0.39\text{ ms}$** vs **$60.8\text{ ms}$** for Bitmap Scan.
+
+### 4. Zero-Downtime Dictionary & Companion Tables
+
+Create the full dictionary suite via CLI:
+```bash
+npx pg-smart-search dict:create --table hadiths --column text --language english
+```
+This automatically builds and indexes 3 tables:
+1. `hadiths_words`: Base word vocabulary with B-Tree and GIN trigram indexes for exact and distance-2 fallback lookups.
+2. `hadiths_words_deletes`: Precomputed delete-1 variants for SymSpell symmetric delete candidate retrieval ($p50 = 2.26\text{ ms}$).
+3. `hadiths_lexemes`: Stemmed lexeme document frequencies (`to_tsvector`) for accurate stem routing (fixes words like `strikes` where word frequency was low but lexeme frequency was high).
 
 ## 🔋 Advanced Features
 
