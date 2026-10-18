@@ -10,11 +10,21 @@ import { MetricsCollector } from '../core/metrics-collector';
  * Supports both a pre-computed tsvector column (Turbo Mode) and on-the-fly generation.
  */
 export class FTSStrategy {
+    private readonly quotedTable: string;
+    private readonly quotedIdCol: string;
+    private readonly quotedFtsCol?: string;
+    private readonly quotedLangCol?: string;
+
     constructor(
         private adapter: DatabaseAdapter,
         private config: TrigramEngineConfig,
         private metrics?: MetricsCollector,
-    ) {}
+    ) {
+        this.quotedTable = SqlSanitizer.quoteIdentifier(this.config.tableName, 'tableName');
+        this.quotedIdCol = SqlSanitizer.quoteIdentifier(this.config.idColumn || 'id', 'idColumn');
+        this.quotedFtsCol = this.config.ftsColumn ? SqlSanitizer.quoteIdentifier(this.config.ftsColumn, 'ftsColumn') : undefined;
+        this.quotedLangCol = this.config.languageColumn ? SqlSanitizer.quoteIdentifier(this.config.languageColumn, 'languageColumn') : undefined;
+    }
 
     /**
      * Searches using PostgreSQL FTS (websearch_to_tsquery).
@@ -51,54 +61,54 @@ export class FTSStrategy {
             params.push(...filterParams);
             paramIdx = newIdx;
 
-            if (this.config.languageColumn && options.language) {
-                whereClauses.push(`${SqlSanitizer.quoteIdentifier(this.config.languageColumn)} = $${paramIdx}`);
+            if (this.quotedLangCol && options.language) {
+                whereClauses.push(`${this.quotedLangCol} = $${paramIdx}`);
                 params.push(options.language);
                 paramIdx++;
             }
 
             const where = whereClauses.length > 0 ? `AND ${whereClauses.join(' AND ')}` : '';
 
-        // language is validated above — safe to embed as identifier
-        // $1 is the parameterized query value
-        const tsquery = `websearch_to_tsquery('${language}', $1)`;
+            // language is validated above — safe to embed as identifier
+            // $1 is the parameterized query value
+            const tsquery = `websearch_to_tsquery('${language}', $1)`;
 
-        // searchTarget: use pre-computed column or build on the fly
-        // Language name validated above — safe to embed
-        // coalesce(...,'') so a NULL in any single search column doesn't null out the
-        // whole concatenated tsvector and make the row unmatchable (#B7).
-        const searchTarget = this.config.ftsColumn
-            ? SqlSanitizer.quoteIdentifier(this.config.ftsColumn)
-            : this.config.searchColumns
-                .map(col => `to_tsvector('${language}', coalesce(${SqlSanitizer.quoteIdentifier(col)}, ''))`)
-                .join(' || ');
+            // searchTarget: use pre-computed column or build on the fly
+            // Language name validated above — safe to embed
+            // coalesce(...,'') so a NULL in any single search column doesn't null out the
+            // whole concatenated tsvector and make the row unmatchable (#B7).
+            const searchTarget = this.quotedFtsCol
+                ? this.quotedFtsCol
+                : this.config.searchColumns
+                    .map(col => `to_tsvector('${language}', coalesce(${SqlSanitizer.quoteIdentifier(col)}, ''))`)
+                    .join(' || ');
 
-        const table = SqlSanitizer.quoteIdentifier(this.config.tableName, 'tableName');
+            const table = this.quotedTable;
 
-        // (#C5) No COUNT(*) by default -- hasNext comes from the limit+1 probe below.
-        const countExpr = totalCountExpr(options.skipTotalCount);
-        const selectExtra = countExpr ? `, ${countExpr}` : '';
+            // (#C5) No COUNT(*) by default -- hasNext comes from the limit+1 probe below.
+            const countExpr = totalCountExpr(options.skipTotalCount);
+            const selectExtra = countExpr ? `, ${countExpr}` : '';
 
-        const limitClause = buildLimitClause(limit, skip, paramIdx);
-        params.push(...limitClause.params);
-        paramIdx = limitClause.nextIdx;
+            const limitClause = buildLimitClause(limit, skip, paramIdx);
+            params.push(...limitClause.params);
+            paramIdx = limitClause.nextIdx;
 
-        const idCol = SqlSanitizer.quoteIdentifier(this.config.idColumn || 'id', 'idColumn');
-        const isRecency = options.orderBy === 'recency' || (options.orderBy as string) === 'recency_pk';
-        const relevanceExpr = isRecency ? '1.0 as relevance' : `ts_rank(${searchTarget}, ${tsquery}, 32) as relevance`;
-        const orderClause = (options.orderBy as string) === 'recency_pk'
-            ? `${idCol} DESC`
-            : (isRecency ? `(${idCol} + 0) DESC` : 'relevance DESC');
+            const idCol = this.quotedIdCol;
+            const isRecency = options.orderBy === 'recency' || (options.orderBy as string) === 'recency_pk';
+            const relevanceExpr = isRecency ? '1.0 as relevance' : `ts_rank(${searchTarget}, ${tsquery}, 32) as relevance`;
+            const orderClause = (options.orderBy as string) === 'recency_pk'
+                ? `${idCol} DESC`
+                : (isRecency ? `(${idCol} + 0) DESC` : 'relevance DESC');
 
-        const sql = `
-            SELECT *,
-                   ${relevanceExpr}
-                   ${selectExtra}
-            FROM ${table}
-            WHERE (${searchTarget}) @@ ${tsquery} ${where}
-            ORDER BY ${orderClause}
-            ${limitClause.clause}
-        `;
+            const sql = `
+                SELECT *,
+                       ${relevanceExpr}
+                       ${selectExtra}
+                FROM ${table}
+                WHERE (${searchTarget}) @@ ${tsquery} ${where}
+                ORDER BY ${orderClause}
+                ${limitClause.clause}
+            `;
 
             const startDb = Date.now();
             const rows = await this.adapter.query<Record<string, unknown>>(sql, params as unknown[], { signal: options.abortSignal });

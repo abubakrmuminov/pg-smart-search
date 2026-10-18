@@ -21,7 +21,7 @@ async function resetPgStatStatements(adapter: PgAdapter): Promise<void> {
     } catch {}
 }
 
-async function logPgStatStatements(adapter: PgAdapter, phaseName: string, logPath: string): Promise<any[]> {
+async function logPgStatStatements(adapter: PgAdapter, phaseName: string, logPath: string): Promise<{ rows: any[]; totalCalls: number }> {
     try {
         const rows = await adapter.query<any>(`
             SELECT 
@@ -35,8 +35,15 @@ async function logPgStatStatements(adapter: PgAdapter, phaseName: string, logPat
             ORDER BY total_exec_time DESC
             LIMIT 10
         `, []);
+        const totalCallsRes = await adapter.query<any>(`
+            SELECT COALESCE(sum(calls), 0)::bigint as total_calls
+            FROM pg_stat_statements
+            WHERE dbid = (SELECT oid FROM pg_database WHERE datname = 'bench')
+        `, []);
+        const totalCalls = Number(totalCallsRes[0]?.total_calls ?? 0);
+
         const timestamp = new Date().toISOString();
-        let text = `\n[${timestamp}] === Top 10 pg_stat_statements (${phaseName}) ===\n`;
+        let text = `\n[${timestamp}] === Top 10 pg_stat_statements (${phaseName}) [Total SQL calls: ${totalCalls}] ===\n`;
         text += 'Query'.padEnd(50) + 'Calls'.padStart(8) + 'Total(ms)'.padStart(12) + 'Mean(ms)'.padStart(12) + 'Rows'.padStart(10) + '\n';
         text += '-'.repeat(92) + '\n';
         for (const r of rows) {
@@ -44,9 +51,9 @@ async function logPgStatStatements(adapter: PgAdapter, phaseName: string, logPat
             text += `${q.padEnd(50)}${String(r.calls).padStart(8)}${String(r.total_ms).padStart(12)}${String(r.mean_ms).padStart(12)}${String(r.rows).padStart(10)}\n`;
         }
         await fs.appendFile(logPath, text);
-        return rows;
+        return { rows, totalCalls };
     } catch {
-        return [];
+        return { rows: [], totalCalls: 0 };
     }
 }
 
@@ -65,6 +72,46 @@ export interface Sample {
     minNdoc?: number;
     correctedOrderBy?: string;
     ftsCorrectedMs?: number;
+}
+
+/**
+ * High-performance fixed-bucket latency histogram.
+ * Tracks 100% of all requests across arbitrary durations with 0.1ms granularity
+ * in constant memory (< 200 KB per instance), completely eliminating memory bloat (#Turn19).
+ */
+export class LatencyHistogram {
+    private readonly buckets = new Int32Array(50001);
+    private readonly bucketSize = 0.1;
+    public count = 0;
+    public sum = 0;
+    public min = Infinity;
+    public max = 0;
+
+    record(ms: number): void {
+        this.count++;
+        this.sum += ms;
+        if (ms < this.min) this.min = ms;
+        if (ms > this.max) this.max = ms;
+        const idx = Math.min(50000, Math.max(0, Math.floor(ms / this.bucketSize)));
+        this.buckets[idx]++;
+    }
+
+    percentile(p: number): number {
+        if (this.count === 0) return 0;
+        const rank = Math.ceil((p / 100) * this.count);
+        let accumulated = 0;
+        for (let i = 0; i <= 50000; i++) {
+            accumulated += this.buckets[i];
+            if (accumulated >= rank) {
+                return parseFloat(((i + 0.5) * this.bucketSize).toFixed(2));
+            }
+        }
+        return parseFloat((this.max).toFixed(2));
+    }
+
+    get mean(): number {
+        return this.count > 0 ? parseFloat((this.sum / this.count).toFixed(2)) : 0;
+    }
 }
 
 // Statistical helper to calculate exact percentiles with linear interpolation
@@ -151,7 +198,19 @@ async function runWarmup(
     await Promise.all(Array.from({ length: concurrency }, () => worker()));
 }
 
-// Concurrent duration-based benchmark execution tracking samples, CPU usage, event loop delay, and pool stats
+export interface BenchPhaseResult {
+    histogram: LatencyHistogram;
+    pathHistograms: Map<string, LatencyHistogram>;
+    categoryHistograms: Map<string, LatencyHistogram>;
+    matrix: Record<string, Record<string, number>>;
+    samples: Sample[];
+    elapsed: number;
+    cpuMsPerQuery: number;
+    eventLoopDelay: { min: number; p50: number; p95: number; p99: number; max: number; mean: number };
+    poolStats?: { avgTotal: number; avgIdle: number; avgWaiting: number; maxWaiting: number };
+}
+
+// Concurrent duration-based benchmark execution tracking histogram, CPU usage, event loop delay, and pool stats
 async function runConcurrentBenchDuration(
     engine: TrigramSearchEngine,
     queries: BenchQuery[],
@@ -160,14 +219,7 @@ async function runConcurrentBenchDuration(
     adapter?: PgAdapter,
     skipTotalCount = true,
     language = 'en',
-): Promise<{
-    latencies: number[];
-    samples: Sample[];
-    elapsed: number;
-    cpuMsPerQuery: number;
-    eventLoopDelay: { min: number; p50: number; p95: number; p99: number; max: number; mean: number };
-    poolStats?: { avgTotal: number; avgIdle: number; avgWaiting: number; maxWaiting: number };
-}> {
+): Promise<BenchPhaseResult> {
     const eld = monitorEventLoopDelay({ resolution: 10 });
     eld.enable();
     const cpuStart = process.cpuUsage();
@@ -188,8 +240,11 @@ async function runConcurrentBenchDuration(
     }
 
     let queryIndex = 0;
+    const histogram = new LatencyHistogram();
+    const pathHistograms = new Map<string, LatencyHistogram>();
+    const categoryHistograms = new Map<string, LatencyHistogram>();
+    const matrix: Record<string, Record<string, number>> = {};
     const samples: Sample[] = [];
-    const latencies: number[] = [];
 
     const runWorker = async () => {
         while (performance.now() < endTime) {
@@ -204,12 +259,32 @@ async function runConcurrentBenchDuration(
             });
             const end = performance.now();
             const ms = end - start;
-            latencies.push(ms);
-            if (samples.length < 5000) {
+            const pathStr = String(res.metadata?.path ?? '?');
+
+            histogram.record(ms);
+
+            let pHist = pathHistograms.get(pathStr);
+            if (!pHist) {
+                pHist = new LatencyHistogram();
+                pathHistograms.set(pathStr, pHist);
+            }
+            pHist.record(ms);
+
+            let cHist = categoryHistograms.get(item.category);
+            if (!cHist) {
+                cHist = new LatencyHistogram();
+                categoryHistograms.set(item.category, cHist);
+            }
+            cHist.record(ms);
+
+            if (!matrix[item.category]) matrix[item.category] = {};
+            matrix[item.category][pathStr] = (matrix[item.category][pathStr] || 0) + 1;
+
+            if (samples.length < 500) {
                 samples.push({
                     ms,
                     category: item.category,
-                    path: String(res.metadata?.path ?? '?'),
+                    path: pathStr,
                     roundTrips: res.metadata?.roundTrips as number | undefined,
                     timings: res.metadata?.timings as Record<string, number> | undefined,
                     q: item.q,
@@ -231,7 +306,7 @@ async function runConcurrentBenchDuration(
     eld.disable();
 
     const cpuTotalMs = (cpuDiff.user + cpuDiff.system) / 1000;
-    const cpuMsPerQuery = latencies.length > 0 ? parseFloat((cpuTotalMs / latencies.length).toFixed(3)) : 0;
+    const cpuMsPerQuery = histogram.count > 0 ? parseFloat((cpuTotalMs / histogram.count).toFixed(3)) : 0;
 
     const eventLoopDelay = {
         min: parseFloat((eld.min / 1e6).toFixed(2)),
@@ -256,7 +331,7 @@ async function runConcurrentBenchDuration(
         };
     }
 
-    return { latencies, samples, elapsed, cpuMsPerQuery, eventLoopDelay, poolStats };
+    return { histogram, pathHistograms, categoryHistograms, matrix, samples, elapsed, cpuMsPerQuery, eventLoopDelay, poolStats };
 }
 
 function getDockerStats(): string {
@@ -269,49 +344,32 @@ function getDockerStats(): string {
 }
 
 function reportBreakdown(
-    samples: Sample[],
-    key: 'category' | 'path',
+    histograms: Map<string, LatencyHistogram>,
     elapsedMs?: number,
 ): Record<string, { count: number; p50: number; p95: number; p99: number; rps: number }> {
-    const groups = new Map<string, number[]>();
-    for (const s of samples) {
-        const k = s[key];
-        if (!groups.has(k)) groups.set(k, []);
-        groups.get(k)!.push(s.ms);
-    }
     const result: Record<string, { count: number; p50: number; p95: number; p99: number; rps: number }> = {};
-    for (const [k, arr] of groups) {
-        arr.sort((a, b) => a - b);
-        const p50 = parseFloat(getPercentile(arr, 50).toFixed(1));
-        const p95 = parseFloat(getPercentile(arr, 95).toFixed(1));
-        const p99 = parseFloat(getPercentile(arr, 99).toFixed(1));
-        const rps = elapsedMs ? parseFloat(((arr.length / (elapsedMs / 1000))).toFixed(1)) : 0;
-        result[k] = { count: arr.length, p50, p95, p99, rps };
+    for (const [k, hist] of histograms) {
+        const p50 = hist.percentile(50);
+        const p95 = hist.percentile(95);
+        const p99 = hist.percentile(99);
+        const rps = elapsedMs ? parseFloat((hist.count / (elapsedMs / 1000)).toFixed(1)) : 0;
+        result[k] = { count: hist.count, p50, p95, p99, rps };
         console.log(
             pc.dim(
-                `     ${k.padEnd(18)} count=${String(arr.length).padStart(5)}  p50=${p50.toFixed(1)}ms  p95=${p95.toFixed(1)}ms  p99=${p99.toFixed(1)}ms  rps=${rps.toFixed(1)}`,
+                `     ${k.padEnd(18)} count=${String(hist.count).padStart(7)}  p50=${p50.toFixed(1)}ms  p95=${p95.toFixed(1)}ms  p99=${p99.toFixed(1)}ms  rps=${rps.toFixed(1)}`,
             ),
         );
     }
     return result;
 }
 
-function reportCategoryByPathTable(samples: Sample[]): Record<string, Record<string, number>> {
+function reportCategoryByPathTable(matrix: Record<string, Record<string, number>>): Record<string, Record<string, number>> {
     const categories: Category[] = ['exact', 'substring', 'typo', 'miss'];
-    const paths = Array.from(new Set(samples.map(s => s.path))).sort();
-
-    const matrix: Record<string, Record<string, number>> = {};
-    for (const cat of categories) {
-        matrix[cat] = {};
-        for (const p of paths) {
-            matrix[cat][p] = 0;
-        }
+    const pathSet = new Set<string>();
+    for (const cat of Object.keys(matrix)) {
+        for (const p of Object.keys(matrix[cat])) pathSet.add(p);
     }
-
-    for (const s of samples) {
-        if (!matrix[s.category]) matrix[s.category] = {};
-        matrix[s.category][s.path] = (matrix[s.category][s.path] || 0) + 1;
-    }
+    const paths = Array.from(pathSet).sort();
 
     console.log(pc.yellow('\n     📊 Contingency Matrix: Category × Execution Path'));
     const header = '     Category'.padEnd(16) + paths.map(p => p.padStart(17)).join('') + 'Total'.padStart(10);
@@ -322,7 +380,7 @@ function reportCategoryByPathTable(samples: Sample[]): Record<string, Record<str
         let rowTotal = 0;
         let line = `     ${cat.padEnd(11)}`;
         for (const p of paths) {
-            const count = matrix[cat][p] || 0;
+            const count = matrix[cat]?.[p] || 0;
             rowTotal += count;
             line += String(count).padStart(17);
         }
@@ -517,7 +575,7 @@ async function runRealBench() {
                     lexemeTable: 'hadiths_lexemes',
                     minNdoc: 2,
                     threshold: 0.3,
-                    frequentNdocThreshold: 2000,
+                    frequentNdocThreshold: 3000,
                 },
             });
 
@@ -532,7 +590,7 @@ async function runRealBench() {
                     lexemeTable: 'hadiths_lexemes',
                     minNdoc: 2,
                     threshold: 0.3,
-                    frequentNdocThreshold: 2000,
+                    frequentNdocThreshold: 3000,
                 },
             });
 
@@ -578,16 +636,16 @@ async function runRealBench() {
 
             allColdSamples.push(...coldRes.samples);
 
-            const coldLatencies = coldRes.latencies.sort((a, b) => a - b);
-            const coldAvg = coldLatencies.length > 0 ? coldLatencies.reduce((a, b) => a + b, 0) / coldLatencies.length : 0;
-            const coldP50 = getPercentile(coldLatencies, 50);
-            const coldP90 = getPercentile(coldLatencies, 90);
-            const coldP95 = getPercentile(coldLatencies, 95);
-            const coldP99 = getPercentile(coldLatencies, 99);
-            const coldThroughput = Math.round((coldLatencies.length / (coldRes.elapsed / 1000)));
+            const coldAvg = coldRes.histogram.mean;
+            const coldP50 = coldRes.histogram.percentile(50);
+            const coldP90 = coldRes.histogram.percentile(90);
+            const coldP95 = coldRes.histogram.percentile(95);
+            const coldP99 = coldRes.histogram.percentile(99);
+            const coldThroughput = Math.round((coldRes.histogram.count / (coldRes.elapsed / 1000)));
+            const sqlRatio = coldRes.histogram.count > 0 ? parseFloat((topStatements.totalCalls / coldRes.histogram.count).toFixed(2)) : 0;
 
             reportData.cold[concurrency] = {
-                queriesExecuted: coldLatencies.length,
+                queriesExecuted: coldRes.histogram.count,
                 avg: parseFloat(coldAvg.toFixed(2)),
                 p50: parseFloat(coldP50.toFixed(2)),
                 p90: parseFloat(coldP90.toFixed(2)),
@@ -598,19 +656,21 @@ async function runRealBench() {
                 eventLoopDelay: coldRes.eventLoopDelay,
                 poolStats: coldRes.poolStats,
                 dbActivity,
-                pgStatStatements: topStatements,
+                totalSqlCalls: topStatements.totalCalls,
+                sqlCallsPerSearch: sqlRatio,
+                pgStatStatements: topStatements.rows,
             };
 
-            console.log(pc.dim(`    Cold Avg: ${coldAvg.toFixed(2)}ms | p50: ${coldP50.toFixed(2)}ms | p95: ${coldP95.toFixed(2)}ms | p99: ${coldP99.toFixed(2)}ms | Throughput: ${coldThroughput} req/sec (${coldLatencies.length} queries)`));
-            console.log(pc.cyan(`    Node CPU: ${coldRes.cpuMsPerQuery.toFixed(3)} ms/query | EventLoopDelay p50: ${coldRes.eventLoopDelay.p50}ms, p99: ${coldRes.eventLoopDelay.p99}ms, max: ${coldRes.eventLoopDelay.max}ms`));
+            console.log(pc.dim(`    Cold Avg: ${coldAvg.toFixed(2)}ms | p50: ${coldP50.toFixed(2)}ms | p95: ${coldP95.toFixed(2)}ms | p99: ${coldP99.toFixed(2)}ms | Throughput: ${coldThroughput} req/sec (${coldRes.histogram.count} queries)`));
+            console.log(pc.cyan(`    Node CPU: ${coldRes.cpuMsPerQuery.toFixed(3)} ms/query | Total SQL: ${topStatements.totalCalls} (${sqlRatio} / search) | EventLoopDelay p50: ${coldRes.eventLoopDelay.p50}ms, p99: ${coldRes.eventLoopDelay.p99}ms, max: ${coldRes.eventLoopDelay.max}ms`));
             if (coldRes.poolStats) {
                 console.log(pc.cyan(`    Pool: total=${coldRes.poolStats.avgTotal}, idle=${coldRes.poolStats.avgIdle}, waiting=${coldRes.poolStats.avgWaiting} (max=${coldRes.poolStats.maxWaiting}) | DB active backends: avg=${dbActivity.avgActiveBackends}, max=${dbActivity.maxActiveBackends}`));
             }
             console.log(pc.dim('    Breakdown by Category:'));
-            const catStats = reportBreakdown(coldRes.samples, 'category', coldRes.elapsed);
+            const catStats = reportBreakdown(coldRes.categoryHistograms, coldRes.elapsed);
             console.log(pc.dim('    Breakdown by Execution Path:'));
-            const pathStats = reportBreakdown(coldRes.samples, 'path', coldRes.elapsed);
-            const matrix = reportCategoryByPathTable(coldRes.samples);
+            const pathStats = reportBreakdown(coldRes.pathHistograms, coldRes.elapsed);
+            const matrix = reportCategoryByPathTable(coldRes.matrix);
             const stageStats = reportStageBreakdown(coldRes.samples);
             const dockerStats = getDockerStats();
             console.log(pc.cyan(`    Docker Container Stats: ${dockerStats}`));
@@ -620,11 +680,23 @@ async function runRealBench() {
             reportData.cold[concurrency].stages = stageStats;
             reportData.cold[concurrency].docker = dockerStats;
 
-            // Collect slowest fts_corrected strictly from C=1 Cold and generate EXPLAIN (ANALYZE, BUFFERS) (#Turn17)
+            // Collect slowest fts_corrected strictly from C=1 Cold and generate EXPLAIN (ANALYZE, BUFFERS) (#Turn17, #Turn19)
             if (concurrency === 1) {
                 const c1Dict = coldRes.samples.filter(s => s.path === 'dictionary_fuzzy' && s.ftsCorrectedMs !== undefined);
                 c1Dict.sort((a, b) => (b.ftsCorrectedMs || 0) - (a.ftsCorrectedMs || 0));
-                reportData.slowestFtsCorrected = c1Dict.slice(0, 10).map(s => ({
+
+                const uniqueC1Dict: typeof c1Dict = [];
+                const seenQueries = new Set<string>();
+                for (const s of c1Dict) {
+                    const k = (s.correctedQuery || s.q || '').toLowerCase();
+                    if (!seenQueries.has(k)) {
+                        seenQueries.add(k);
+                        uniqueC1Dict.push(s);
+                    }
+                    if (uniqueC1Dict.length >= 3) break;
+                }
+
+                reportData.slowestFtsCorrected = uniqueC1Dict.map(s => ({
                     query: s.q,
                     corrected: s.correctedQuery,
                     minNdoc: s.minNdoc,
@@ -633,14 +705,15 @@ async function runRealBench() {
                     totalMs: s.ms,
                 }));
 
-                const top3 = c1Dict.slice(0, 3);
                 let explainOut = `=== EXPLAIN (ANALYZE, BUFFERS) for Top-3 Slowest fts_corrected (C=1) ===\nDate: ${new Date().toISOString()}\n\n`;
-                for (let i = 0; i < top3.length; i++) {
-                    const item = top3[i];
+                for (let i = 0; i < uniqueC1Dict.length; i++) {
+                    const item = uniqueC1Dict[i];
                     explainOut += `------------------------------------------------------------\n`;
                     explainOut += `#${i + 1}: query="${item.q}", corrected="${item.correctedQuery}", ndoc=${item.minNdoc}, orderBy=${item.correctedOrderBy}, fts_ms=${item.ftsCorrectedMs}\n`;
                     try {
-                        const orderExpr = item.correctedOrderBy === 'recency' ? '(hadiths.id + 0) DESC' : 'ts_rank(search_vector, q) DESC';
+                        const orderExpr = item.correctedOrderBy === 'recency_pk'
+                            ? 'hadiths.id DESC'
+                            : (item.correctedOrderBy === 'recency' ? '(hadiths.id + 0) DESC' : 'ts_rank(search_vector, q) DESC');
                         const planRows = await adapter.query<{ 'QUERY PLAN': string }>(`
                             EXPLAIN (ANALYZE, BUFFERS)
                             WITH query AS (SELECT websearch_to_tsquery('english', $1) AS q)
@@ -676,19 +749,18 @@ async function runRealBench() {
 
                 console.log(pc.yellow(`[${new Date().toISOString()}]   • Running ${durationSec}s Hot Strikes (100% Cache hits)...`));
                 const hotRes = await runConcurrentBenchDuration(hotEngine, queries, concurrency, durationSec, adapter, true);
-                const hotLatencies = hotRes.latencies.sort((a, b) => a - b);
 
-                const hotAvg = hotLatencies.length > 0 ? hotLatencies.reduce((a, b) => a + b, 0) / hotLatencies.length : 0;
-                const hotP50 = getPercentile(hotLatencies, 50);
-                const hotP90 = getPercentile(hotLatencies, 90);
-                const hotP95 = getPercentile(hotLatencies, 95);
-                const hotP99 = getPercentile(hotLatencies, 99);
-                const hotThroughput = Math.round((hotLatencies.length / (hotRes.elapsed / 1000)));
+                const hotAvg = hotRes.histogram.mean;
+                const hotP50 = hotRes.histogram.percentile(50);
+                const hotP90 = hotRes.histogram.percentile(90);
+                const hotP95 = hotRes.histogram.percentile(95);
+                const hotP99 = hotRes.histogram.percentile(99);
+                const hotThroughput = Math.round((hotRes.histogram.count / (hotRes.elapsed / 1000)));
 
-                const hotPathStats = reportBreakdown(hotRes.samples, 'path', hotRes.elapsed);
+                const hotPathStats = reportBreakdown(hotRes.pathHistograms, hotRes.elapsed);
 
                 reportData.hot[concurrency] = {
-                    queriesExecuted: hotLatencies.length,
+                    queriesExecuted: hotRes.histogram.count,
                     avg: parseFloat(hotAvg.toFixed(3)),
                     p50: parseFloat(hotP50.toFixed(3)),
                     p90: parseFloat(hotP90.toFixed(3)),
@@ -700,7 +772,7 @@ async function runRealBench() {
                     paths: hotPathStats,
                 };
 
-                console.log(pc.dim(`    Hot Avg: ${hotAvg.toFixed(3)}ms | p50: ${hotP50.toFixed(3)}ms | p95: ${hotP95.toFixed(3)}ms | p99: ${hotP99.toFixed(3)}ms | Throughput: ${hotThroughput} req/sec (${hotLatencies.length} queries)`));
+                console.log(pc.dim(`    Hot Avg: ${hotAvg.toFixed(3)}ms | p50: ${hotP50.toFixed(3)}ms | p95: ${hotP95.toFixed(3)}ms | p99: ${hotP99.toFixed(3)}ms | Throughput: ${hotThroughput} req/sec (${hotRes.histogram.count} queries)`));
             }
         }
 

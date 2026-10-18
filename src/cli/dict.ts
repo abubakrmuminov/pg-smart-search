@@ -178,8 +178,17 @@ export async function createDictionary(options: DictCreateOptions): Promise<void
         await client.query(`
             DROP TABLE IF EXISTS ${quotedLexTable};
             CREATE TABLE ${quotedLexTable} AS
-            SELECT word as lexeme, ndoc
+            SELECT word as lexeme, ndoc, 0::int as ndoc_recent
             FROM ts_stat('SELECT to_tsvector(' || quote_literal('${ftsLang}') || ', ' || quote_ident('${column}') || ') FROM ' || quote_ident('${table}'));
+
+            WITH recent_stats AS (
+                SELECT word as lexeme, ndoc as ndoc_recent
+                FROM ts_stat('SELECT to_tsvector(' || quote_literal('${ftsLang}') || ', ' || quote_ident('${column}') || ') FROM ' || quote_ident('${table}') || ' WHERE id > (SELECT COALESCE(max(id), 0) - 50000 FROM ' || quote_ident('${table}') || ')')
+            )
+            UPDATE ${quotedLexTable} l
+            SET ndoc_recent = r.ndoc_recent
+            FROM recent_stats r
+            WHERE l.lexeme = r.lexeme;
 
             CREATE UNIQUE INDEX ${lexIndex} ON ${quotedLexTable} (lexeme);
             ANALYZE ${quotedLexTable};

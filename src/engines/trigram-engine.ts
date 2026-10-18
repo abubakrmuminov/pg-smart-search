@@ -90,6 +90,12 @@ export interface TrigramEngineConfig {
      * query against a pre-aggregated word dictionary instead of scanning all table texts.
      */
     dictionary?: DictionaryConfig;
+    /**
+     * Whether to fall back to classic trigram fuzzy search across the documents table
+     * when both FTS and dictionary correction return 0 results.
+     * Default: false (opt-in in v3.0.0 to prevent heavy trigram table scans).
+     */
+    enableFuzzyFallback?: boolean;
 }
 
 export interface DictionaryConfig {
@@ -154,6 +160,9 @@ const MAX_ROWS = 10_000;
 /** How long hybridSearch waits for FTS before hedging with the standard path (#D2) */
 const HYBRID_HEDGE_DELAY_MS = 25;
 
+/** Pre-allocated static abort reason to avoid allocating DOMException and stack traces in V8 */
+export const STATIC_ABORT_REASON = Object.freeze(new Error('SEARCH_ABORTED'));
+
 /**
  * Tracks a single in-flight search shared by every caller that dedupes onto the same
  * cache key. `attachSubscriber` implements reference counting so that one caller's
@@ -170,7 +179,7 @@ interface InFlightEntry {
  */
 export class DictionaryMetadataCache {
     private wordCache = new Map<string, { exists: boolean; ndoc: number }>();
-    private lexemeCache = new Map<string, { lexeme: string; ndoc: number }>();
+    private lexemeCache = new Map<string, { lexeme: string; ndoc: number; ndoc_recent: number }>();
     private readonly maxEntries: number;
     public version: number = 1;
 
@@ -179,24 +188,26 @@ export class DictionaryMetadataCache {
     }
 
     getWord(word: string): { exists: boolean; ndoc: number } | undefined {
-        const entry = this.wordCache.get(word);
+        const key = word.toLowerCase();
+        const entry = this.wordCache.get(key);
         if (entry) {
-            this.wordCache.delete(word);
-            this.wordCache.set(word, entry);
+            this.wordCache.delete(key);
+            this.wordCache.set(key, entry);
         }
         return entry;
     }
 
     setWord(word: string, exists: boolean, ndoc: number): void {
-        if (this.wordCache.size >= this.maxEntries && !this.wordCache.has(word)) {
+        const key = word.toLowerCase();
+        if (this.wordCache.size >= this.maxEntries && !this.wordCache.has(key)) {
             const first = this.wordCache.keys().next().value;
             if (first !== undefined) this.wordCache.delete(first);
         }
-        this.wordCache.set(word, { exists, ndoc });
+        this.wordCache.set(key, { exists, ndoc });
     }
 
-    getLexeme(lang: string, token: string): { lexeme: string; ndoc: number } | undefined {
-        const key = `${lang}:${token}`;
+    getLexeme(lang: string, token: string): { lexeme: string; ndoc: number; ndoc_recent: number } | undefined {
+        const key = `${lang}:${token.toLowerCase()}`;
         const entry = this.lexemeCache.get(key);
         if (entry) {
             this.lexemeCache.delete(key);
@@ -205,13 +216,13 @@ export class DictionaryMetadataCache {
         return entry;
     }
 
-    setLexeme(lang: string, token: string, lexeme: string, ndoc: number): void {
-        const key = `${lang}:${token}`;
+    setLexeme(lang: string, token: string, lexeme: string, ndoc: number, ndoc_recent: number): void {
+        const key = `${lang}:${token.toLowerCase()}`;
         if (this.lexemeCache.size >= this.maxEntries && !this.lexemeCache.has(key)) {
             const first = this.lexemeCache.keys().next().value;
             if (first !== undefined) this.lexemeCache.delete(first);
         }
-        this.lexemeCache.set(key, { lexeme, ndoc });
+        this.lexemeCache.set(key, { lexeme, ndoc, ndoc_recent });
     }
 
     clear(): void {
@@ -231,10 +242,25 @@ export class TrigramSearchEngine {
     private readonly ftsStrategy: FTSStrategy;
     private activeFuzzyQueries = 0;
 
+    public readonly quotedTableName: string;
+    public readonly quotedIdCol: string;
+    private readonly searchColumnsStr: string;
+    private readonly cacheKeyPrefix: string;
+    public readonly quotedDictTable?: string;
+    public readonly quotedDeletesTable?: string;
+    public readonly quotedLexTable?: string;
+
     /**
      * Resets the in-memory dictionary metadata cache (e.g. after dictionary rebuild).
      */
     public resetDictionaryCache(): void {
+        this.dictCache.clear();
+    }
+
+    /**
+     * Alias for resetDictionaryCache.
+     */
+    public clearDictionaryCache(): void {
         this.dictCache.clear();
     }
 
@@ -330,6 +356,20 @@ export class TrigramSearchEngine {
                 'Set ftsColumn to a pre-computed tsvector column (Turbo Mode) covering all searchColumns.',
                 { searchColumns: this.config.searchColumns, tier: this.config.tier },
             );
+        }
+
+        this.quotedTableName = SqlSanitizer.quoteIdentifier(this.config.tableName, 'tableName');
+        this.quotedIdCol = SqlSanitizer.quoteIdentifier(this.config.idColumn || 'id', 'idColumn');
+        this.searchColumnsStr = this.config.searchColumns.join(',');
+        this.cacheKeyPrefix = `ss:v2:${this.config.tableName}:${this.config.tier || SearchTier.STANDARD}:${this.searchColumnsStr}:`;
+
+        if (this.config.dictionary) {
+            this.quotedDictTable = SqlSanitizer.quoteIdentifier(this.config.dictionary.table, 'dictionary.table');
+            const delTable = this.config.dictionary.deletesTable ?? `${this.config.dictionary.table}_deletes`;
+            this.quotedDeletesTable = SqlSanitizer.quoteIdentifier(delTable, 'dictionary.deletesTable');
+            const baseTable = this.config.dictionary.table.replace(/_words$/, '');
+            const lexTable = this.config.dictionary.lexemeTable ?? `${baseTable}_lexemes`;
+            this.quotedLexTable = SqlSanitizer.quoteIdentifier(lexTable, 'dictionary.lexemeTable');
         }
 
         // (#B9) Pass metrics down so recordDbLatency covers every strategy's query path,
@@ -527,6 +567,103 @@ export class TrigramSearchEngine {
 
         return entry.promise as Promise<SearchResult<T>>;
     }
+    /**
+     * Resolves effective FTS ordering ('relevance' | 'recency' | 'recency_pk') based on
+     * lexeme frequencies from the companion lexemes table.
+     * Evaluates ALL tokens and strictly respects ndoc and ndoc_recent thresholds (#Turn19).
+     */
+    public async resolveEffectiveOrderBy(
+        query: string,
+        options: SearchOptions
+    ): Promise<'relevance' | 'recency' | 'recency_pk'> {
+        if (options.orderBy === 'relevance' || options.orderBy === 'recency' || options.orderBy === 'recency_pk') {
+            return options.orderBy;
+        }
+        if (!this.config.dictionary) {
+            return 'relevance';
+        }
+
+        const tokens = query.match(/[\p{L}\p{N}]+/gu) || [];
+        const hasFilters = Boolean(options.filters && Object.keys(options.filters).length > 0) ||
+            Boolean(this.config.languageColumn && options.language);
+
+        // Any filters or languageColumn filter strictly forbid recency/recency_pk (#Turn19)
+        if (tokens.length === 0 || hasFilters) {
+            return 'relevance';
+        }
+
+        const thresholdN = this.config.dictionary.frequentNdocThreshold ?? 3000;
+        const ftsLang = SqlSanitizer.validateLanguage(options.language);
+        const lexTableQuoted = this.quotedLexTable;
+
+        const missingTokens: string[] = [];
+        const cachedNdocs: number[] = [];
+        const cachedNdocsRecent: number[] = [];
+
+        for (const tok of tokens) {
+            const cached = this.dictCache.getLexeme(ftsLang, tok);
+            if (cached !== undefined) {
+                cachedNdocs.push(cached.ndoc);
+                cachedNdocsRecent.push(cached.ndoc_recent);
+            } else {
+                missingTokens.push(tok);
+            }
+        }
+
+        if (missingTokens.length > 0 && lexTableQuoted) {
+            try {
+                const freqRows = await this.adapter.query<{ tok: string; lex: string; ndoc: number; ndoc_recent: number }>(
+                    `SELECT q.tok, q.lex, COALESCE(l.ndoc, 0)::int as ndoc, COALESCE(l.ndoc_recent, 0)::int as ndoc_recent
+                     FROM (SELECT tok, (tsvector_to_array(to_tsvector($2::regconfig, tok)))[1] as lex FROM unnest($1::text[]) as tok) q
+                     LEFT JOIN ${lexTableQuoted} l ON l.lexeme = q.lex`,
+                    [missingTokens, ftsLang],
+                    { signal: options.abortSignal },
+                );
+                for (const r of freqRows as any[]) {
+                    const ndoc = Number(r.ndoc ?? r.min_ndoc ?? 0);
+                    const ndocRecent = Number(r.ndoc_recent ?? 0);
+                    const tok = r.tok ?? missingTokens[0];
+                    const lex = r.lex ?? tok;
+                    this.dictCache.setLexeme(ftsLang, tok, lex, ndoc, ndocRecent);
+                    cachedNdocs.push(ndoc);
+                    cachedNdocsRecent.push(ndocRecent);
+                }
+            } catch {
+                // Fallback to word dictionary if lexTable is not available
+                if (this.quotedDictTable) {
+                    try {
+                        const freqRows = await this.adapter.query<{ word: string; ndoc: number }>(
+                            `SELECT word, ndoc FROM ${this.quotedDictTable} WHERE word = ANY($1)`,
+                            [missingTokens],
+                            { signal: options.abortSignal },
+                        );
+                        const foundMap = new Map(freqRows.map(r => [r.word.toLowerCase(), Number(r.ndoc)]));
+                        for (const tok of missingTokens) {
+                            const ndoc = foundMap.get(tok.toLowerCase()) ?? 0;
+                            this.dictCache.setLexeme(ftsLang, tok, tok, ndoc, 0);
+                            cachedNdocs.push(ndoc);
+                            cachedNdocsRecent.push(0);
+                        }
+                    } catch {}
+                }
+            }
+        }
+
+        if (cachedNdocs.length === tokens.length) {
+            const minNdoc = Math.min(...cachedNdocs);
+            const minNdocRecent = Math.min(...cachedNdocsRecent);
+            if (minNdoc > thresholdN) {
+                // Ultra-frequent single token with confirmed recent density routes to recency_pk (id DESC)
+                if (tokens.length === 1 && minNdoc >= 10000 && minNdocRecent >= 20) {
+                    return 'recency_pk';
+                }
+                // Otherwise safe GIN bitmap scan via (id + 0) DESC
+                return 'recency';
+            }
+        }
+
+        return 'relevance';
+    }
 
     /**
      * Runs FTS and Standard search in parallel. Returns FTS results if found,
@@ -558,7 +695,7 @@ export class TrigramSearchEngine {
         });
 
         // =========================================================================
-        // Path A: Deterministic Dictionary-Guided Routing (#Turn12)
+        // Path A: Deterministic Dictionary-Guided Routing (#Turn12, #Turn19)
         // Activated whenever `dictionary` is configured.
         // - Frequent queries (ndoc > frequentNdocThreshold) route to FTS with ORDER BY id DESC (recency)
         // - Non-frequent queries route to FTS with ts_rank (relevance)
@@ -566,107 +703,7 @@ export class TrigramSearchEngine {
         // - If FTS returns 0 rows, ILIKE and Dictionary Fuzzy run concurrently in parallel
         // =========================================================================
         if (this.config.dictionary) {
-            let effectiveOrderBy: 'recency' | 'recency_pk' | 'relevance';
-            if (options.orderBy === 'recency') {
-                effectiveOrderBy = 'recency';
-            } else if (options.orderBy === 'recency_pk') {
-                effectiveOrderBy = 'recency_pk';
-            } else if (options.orderBy === 'relevance') {
-                effectiveOrderBy = 'relevance';
-            } else {
-                // 'auto' mode (default):
-                let isFrequent = false;
-                let isUltraFrequentSingleToken = false;
-                const tokens = normalized.match(/[\p{L}\p{N}]+/gu) || [];
-                const hasFilters = (options.filters && Object.keys(options.filters).length > 0) ||
-                    Boolean(this.config.languageColumn && options.language);
-
-                // Route to recency only if ALL tokens are frequent and there are no selective filters (#Turn13, #Turn17, #Turn18)
-                if (tokens.length > 0 && !hasFilters) {
-                    const thresholdN = this.config.dictionary.frequentNdocThreshold ?? 3000;
-                    const ftsLang = SqlSanitizer.validateLanguage(options.language);
-                    const baseTable = this.config.dictionary.table.replace(/_words$/, '');
-                    const lexTable = this.config.dictionary.lexemeTable || `${baseTable}_lexemes`;
-                    const lexTableQuoted = SqlSanitizer.quoteIdentifier(lexTable, 'dictionary.lexemeTable');
-
-                    // Check in-memory lexeme cache first (#Turn18)
-                    const missingTokens: string[] = [];
-                    const cachedNdocs: number[] = [];
-
-                    for (const tok of tokens) {
-                        const cached = this.dictCache.getLexeme(ftsLang, tok);
-                        if (cached !== undefined) {
-                            cachedNdocs.push(cached.ndoc);
-                        } else {
-                            missingTokens.push(tok);
-                        }
-                    }
-
-                    if (missingTokens.length === 0) {
-                        // All tokens resolved from in-memory cache! Zero DB round trips
-                        const minCachedNdoc = Math.min(...cachedNdocs);
-                        if (minCachedNdoc > thresholdN) {
-                            isFrequent = true;
-                            if (tokens.length === 1 && minCachedNdoc >= 10000) {
-                                isUltraFrequentSingleToken = true;
-                            }
-                        }
-                    } else {
-                        try {
-                            const freqRows = await this.adapter.query<{ tok: string; lex: string; ndoc: number }>(
-                                `SELECT q.tok, q.lex, COALESCE(l.ndoc, 0)::int as ndoc
-                                 FROM (SELECT tok, (tsvector_to_array(to_tsvector($2::regconfig, tok)))[1] as lex FROM unnest($1::text[]) as tok) q
-                                 LEFT JOIN ${lexTableQuoted} l ON l.lexeme = q.lex`,
-                                [missingTokens, ftsLang],
-                                { signal: options.abortSignal },
-                            );
-                            for (const r of freqRows as any[]) {
-                                const ndoc = Number(r.ndoc ?? r.min_ndoc ?? 0);
-                                const tok = r.tok ?? missingTokens[0];
-                                this.dictCache.setLexeme(ftsLang, tok, r.lex ?? tok, ndoc);
-                                cachedNdocs.push(ndoc);
-                            }
-                            if (cachedNdocs.length === tokens.length) {
-                                const minNdoc = Math.min(...cachedNdocs);
-                                if (minNdoc > thresholdN) {
-                                    isFrequent = true;
-                                    if (tokens.length === 1 && minNdoc >= 10000) {
-                                        isUltraFrequentSingleToken = true;
-                                    }
-                                }
-                            }
-                        } catch {
-                            // Fallback to dictTable if lexTable is not present
-                            try {
-                                const dictTable = SqlSanitizer.quoteIdentifier(this.config.dictionary.table, 'dictionary.table');
-                                const freqRows = await this.adapter.query<{ word: string; ndoc: number }>(
-                                    `SELECT word, ndoc FROM ${dictTable} WHERE word = ANY($1)`,
-                                    [missingTokens],
-                                    { signal: options.abortSignal },
-                                );
-                                const foundMap = new Map(freqRows.map(r => [r.word.toLowerCase(), Number(r.ndoc)]));
-                                for (const tok of missingTokens) {
-                                    const ndoc = foundMap.get(tok.toLowerCase()) ?? 0;
-                                    this.dictCache.setLexeme(ftsLang, tok, tok, ndoc);
-                                    cachedNdocs.push(ndoc);
-                                }
-                                if (cachedNdocs.length === tokens.length) {
-                                    const minNdoc = Math.min(...cachedNdocs);
-                                    if (minNdoc > thresholdN) {
-                                        isFrequent = true;
-                                        if (tokens.length === 1 && minNdoc >= 10000) {
-                                            isUltraFrequentSingleToken = true;
-                                        }
-                                    }
-                                }
-                            } catch {}
-                        }
-                    }
-                }
-                effectiveOrderBy = isUltraFrequentSingleToken
-                    ? 'recency_pk'
-                    : (isFrequent ? 'recency' : 'relevance');
-            }
+            const effectiveOrderBy = await this.resolveEffectiveOrderBy(normalized, options);
 
             const t0 = performance.now();
             let roundTrips = 1;
@@ -693,7 +730,7 @@ export class TrigramSearchEngine {
 
                 const correctedController = new AbortController();
                 if (options.abortSignal) {
-                    options.abortSignal.addEventListener('abort', () => correctedController.abort(), { once: true });
+                    options.abortSignal.addEventListener('abort', () => correctedController.abort(STATIC_ABORT_REASON), { once: true });
                 }
 
                 // 1. Launch standard (ILIKE) immediately
@@ -702,7 +739,7 @@ export class TrigramSearchEngine {
                     ilikeMs = performance.now() - tIlikeStart;
                     if (res && res.data.length > 0) {
                         // Substring matched! Abort parallel dictionary correction search immediately
-                        correctedController.abort();
+                        correctedController.abort(STATIC_ABORT_REASON);
                     }
                     return res;
                 });
@@ -727,16 +764,8 @@ export class TrigramSearchEngine {
                 const ftsCorrectedPromise = dictPromise.then(async (outcome) => {
                     if (!outcome || correctedController.signal.aborted) return null;
 
-                    // 4.b: Route by ndoc! We already know minNdoc from dictionary!
-                    let correctedOrderBy: 'recency' | 'relevance';
-                    if (options.orderBy === 'recency') {
-                        correctedOrderBy = 'recency';
-                    } else if (options.orderBy === 'relevance') {
-                        correctedOrderBy = 'relevance';
-                    } else {
-                        const thresholdN = this.config.dictionary?.frequentNdocThreshold ?? 2000;
-                        correctedOrderBy = outcome.minNdoc > thresholdN ? 'recency' : 'relevance';
-                    }
+                    // Route fts_corrected strictly by lexeme frequency of corrected query! (#Turn19 Bug #1 fix)
+                    const correctedOrderBy = await this.resolveEffectiveOrderBy(outcome.correctedQuery, options);
 
                     const tFtsCorrStart = performance.now();
                     try {
@@ -780,44 +809,48 @@ export class TrigramSearchEngine {
                     roundTrips = 3; // fts_first + dict_lookup + fts_corrected
                 } else {
                     roundTrips = 2;
-                    // Both returned 0, fallback to text fuzzy / RU fallbacks
-                    const corrected = isRu && /^[a-z0-9\s.,!?;:]+$/i.test(normalized)
-                        ? QueryProcessor.convertLayout(normalized) : normalized;
-                    const transliterated = isRu ? QueryProcessor.transliterate(normalized) : normalized;
+                    if (this.config.enableFuzzyFallback) {
+                        // Both returned 0, fallback to text fuzzy / RU fallbacks only if opt-in (#Turn19)
+                        const corrected = isRu && /^[a-z0-9\s.,!?;:]+$/i.test(normalized)
+                            ? QueryProcessor.convertLayout(normalized) : normalized;
+                        const transliterated = isRu ? QueryProcessor.transliterate(normalized) : normalized;
 
-                    const [fuzzyRes, layoutRes, translitRes] = await Promise.all([
-                        this.fuzzySearch<T>(normalized, options),
-                        corrected !== normalized ? this.fuzzySearch<T>(corrected, options) : null,
-                        transliterated !== normalized ? this.fuzzySearch<T>(transliterated, options) : null,
-                    ]);
+                        const [fuzzyRes, layoutRes, translitRes] = await Promise.all([
+                            this.fuzzySearch<T>(normalized, options),
+                            corrected !== normalized ? this.fuzzySearch<T>(corrected, options) : null,
+                            transliterated !== normalized ? this.fuzzySearch<T>(transliterated, options) : null,
+                        ]);
 
-                    if (fuzzyRes.data.length > 0) {
-                        results = fuzzyRes;
-                        path = 'fuzzy';
-                    } else if (layoutRes && layoutRes.data.length > 0) {
-                        results = layoutRes;
-                        results.metadata = { ...results.metadata, correctedFrom: normalized };
-                        path = 'layout';
-                    } else if (translitRes && translitRes.data.length > 0) {
-                        results = translitRes;
-                        results.metadata = { ...results.metadata, transliteratedFrom: normalized };
-                        path = 'translit';
-                    } else {
-                        if (
-                            fuzzyRes.metadata?.path === 'fuzzy_timeout' ||
-                            layoutRes?.metadata?.path === 'fuzzy_timeout' ||
-                            translitRes?.metadata?.path === 'fuzzy_timeout'
-                        ) {
-                            path = 'fuzzy_timeout';
-                        } else if (
-                            fuzzyRes.metadata?.path === 'fuzzy_skipped' ||
-                            layoutRes?.metadata?.path === 'fuzzy_skipped' ||
-                            translitRes?.metadata?.path === 'fuzzy_skipped'
-                        ) {
-                            path = 'fuzzy_skipped';
+                        if (fuzzyRes.data.length > 0) {
+                            results = fuzzyRes;
+                            path = 'fuzzy';
+                        } else if (layoutRes && layoutRes.data.length > 0) {
+                            results = layoutRes;
+                            results.metadata = { ...results.metadata, correctedFrom: normalized };
+                            path = 'layout';
+                        } else if (translitRes && translitRes.data.length > 0) {
+                            results = translitRes;
+                            results.metadata = { ...results.metadata, transliteratedFrom: normalized };
+                            path = 'translit';
                         } else {
-                            path = 'miss';
+                            if (
+                                fuzzyRes.metadata?.path === 'fuzzy_timeout' ||
+                                layoutRes?.metadata?.path === 'fuzzy_timeout' ||
+                                translitRes?.metadata?.path === 'fuzzy_timeout'
+                            ) {
+                                path = 'fuzzy_timeout';
+                            } else if (
+                                fuzzyRes.metadata?.path === 'fuzzy_skipped' ||
+                                layoutRes?.metadata?.path === 'fuzzy_skipped' ||
+                                translitRes?.metadata?.path === 'fuzzy_skipped'
+                            ) {
+                                path = 'fuzzy_skipped';
+                            } else {
+                                path = 'miss';
+                            }
                         }
+                    } else {
+                        path = 'miss';
                     }
                 }
             }
@@ -1039,7 +1072,7 @@ export class TrigramSearchEngine {
      * Fast path: B-Tree edit-1 variants (~0.2ms via idx_words_word).
      * Fallback path: GIN top-30 only if edit-1 returns 0 candidates (#Turn15).
      */
-    private async lookupDictionaryCorrection(
+    public async lookupDictionaryCorrection(
         query: string,
         options: SearchOptions,
     ): Promise<{ correctedQuery: string; dictLookupMs: number; minNdoc: number } | null> {
@@ -1327,8 +1360,7 @@ export class TrigramSearchEngine {
     ): Promise<SearchResult<T> | null> {
         const outcome = await this.lookupDictionaryCorrection(query, options);
         if (!outcome) return null;
-        const thresholdN = this.config.dictionary?.frequentNdocThreshold ?? 2000;
-        const correctedOrderBy = options.orderBy ?? (outcome.minNdoc > thresholdN ? 'recency' : 'relevance');
+        const correctedOrderBy = await this.resolveEffectiveOrderBy(outcome.correctedQuery, options);
         const tCorrected0 = performance.now();
         const ftsRes = await this.ftsStrategy.search<T>(outcome.correctedQuery, {
             ...options,
@@ -1433,13 +1465,18 @@ export class TrigramSearchEngine {
             `;
 
             const timeoutMs = this.config.fuzzyTimeoutMs ?? 2000;
-            const timeoutSig = AbortSignal.timeout(timeoutMs);
+            const timeoutController = new AbortController();
+            let timeoutTimer: NodeJS.Timeout | undefined;
             const combinedSignal = options.abortSignal
-                ? AbortSignal.any([options.abortSignal, timeoutSig])
-                : timeoutSig;
+                ? AbortSignal.any([options.abortSignal, timeoutController.signal])
+                : timeoutController.signal;
 
             const startDb = Date.now();
             try {
+                timeoutTimer = setTimeout(() => {
+                    timeoutController.abort(STATIC_ABORT_REASON);
+                }, timeoutMs);
+
                 const rows = await this.adapter.query<Record<string, unknown>>(sql, params as unknown[], {
                     signal: combinedSignal,
                     settings: { 'pg_trgm.word_similarity_threshold': String(threshold) },
@@ -1448,7 +1485,7 @@ export class TrigramSearchEngine {
                 return mapRowsToResult<T>(rows, page, limit);
             } catch (err) {
                 if (isAbortError(err)) {
-                    if (timeoutSig.aborted && !options.abortSignal?.aborted) {
+                    if (timeoutController.signal.aborted && !options.abortSignal?.aborted) {
                         this.config.logger?.warn?.('fuzzySearch timed out', { query, timeoutMs });
                         const timeoutRes = this.emptyResult(page, limit) as unknown as SearchResult<T>;
                         timeoutRes.metadata = { ...timeoutRes.metadata, path: 'fuzzy_timeout' };
@@ -1459,6 +1496,8 @@ export class TrigramSearchEngine {
                     return abortedRes;
                 }
                 throw err;
+            } finally {
+                if (timeoutTimer) clearTimeout(timeoutTimer);
             }
         } finally {
             this.releaseFuzzySlot();
@@ -1468,19 +1507,20 @@ export class TrigramSearchEngine {
 
     private generateCacheKey(query: string, options: SearchOptions): string {
         const { language = 'en', page = 1, limit = this.config.defaultLimit!, filters = {}, cursor, skipTotalCount } = options;
-        const filterStr = JSON.stringify(
-            Object.keys(filters).sort().reduce((acc, k) => {
-                acc[k] = (filters as Record<string, unknown>)[k];
-                return acc;
-            }, {} as Record<string, unknown>)
-        );
-        const columnsStr = this.config.searchColumns.join(',');
+        const filterStr = (!filters || Object.keys(filters).length === 0)
+            ? '{}'
+            : JSON.stringify(
+                Object.keys(filters).sort().reduce((acc, k) => {
+                    acc[k] = (filters as Record<string, unknown>)[k];
+                    return acc;
+                }, {} as Record<string, unknown>)
+            );
         const cursorStr = cursor === undefined || cursor === null ? '' : String(cursor);
         const skipTotalStr = skipTotalCount === undefined ? 'u' : String(skipTotalCount);
 
         // v2: includes cursor/tier/skipTotalCount/searchColumns to avoid cross-contamination
         // between requests that previously collapsed onto the same key (#B1).
-        const raw = `ss:v2:${this.config.tableName}:${this.config.tier}:${columnsStr}:${query}:${language}:${page}:${limit}:${cursorStr}:${skipTotalStr}:${filterStr}`;
+        const raw = `${this.cacheKeyPrefix}${query}:${language}:${page}:${limit}:${cursorStr}:${skipTotalStr}:${filterStr}`;
 
         if (raw.length <= 200) return raw;
         return `ss:v2:h:${this.config.tableName}:${createHash('sha1').update(raw).digest('hex')}`;

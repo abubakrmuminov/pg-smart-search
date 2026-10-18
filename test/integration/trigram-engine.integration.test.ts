@@ -77,9 +77,22 @@ describe('🚀 Integration: TrigramSearchEngine Live DB', () => {
             ('keyboard', 10),
             ('mechanical', 10),
             ('rareword', 1),
-            ('frequentword', 30000)
+            ('frequentword', 30000),
+            ('historicfrequent', 30000)
             ON CONFLICT (word) DO NOTHING;
             CREATE INDEX IF NOT EXISTS idx_test_products_words_trgm ON test_products_words USING GIN (word gin_trgm_ops);
+
+            CREATE TABLE IF NOT EXISTS test_products_lexemes (
+                lexeme TEXT PRIMARY KEY,
+                ndoc INT,
+                ndoc_recent INT
+            );
+            INSERT INTO test_products_lexemes (lexeme, ndoc, ndoc_recent) VALUES
+            ('historicfrequ', 30000, 5)
+            ON CONFLICT (lexeme) DO UPDATE SET ndoc = EXCLUDED.ndoc, ndoc_recent = EXCLUDED.ndoc_recent;
+
+            INSERT INTO test_products (name, description, lang) VALUES
+            ('Historical Artifact', 'Contains historicfrequent museum item', 'en');
         `);
 
         // Initialize Engine
@@ -101,6 +114,7 @@ describe('🚀 Integration: TrigramSearchEngine Live DB', () => {
 
     afterAll(async () => {
         if (pool) {
+            await pool.query('DROP TABLE IF EXISTS test_products_lexemes;');
             await pool.query('DROP TABLE IF EXISTS test_products_words;');
             await pool.query('DROP TABLE IF EXISTS test_products;');
             await pool.end();
@@ -270,5 +284,28 @@ describe('🚀 Integration: TrigramSearchEngine Live DB', () => {
         expect(duration).toBeLessThan(500); // Strict time limit < 500 ms
         expect(result.data.length).toBeGreaterThan(0);
         expect((result.data[0] as any).name).toBe('Special Gadget');
+    });
+
+    it('historically frequent but recently rare token routes to safe recency ((id + 0) DESC) in < 100 ms (#Turn19)', async () => {
+        const dictEngine = new TrigramSearchEngine(new TestPgAdapter(pool), {
+            tableName: 'test_products',
+            searchColumns: ['name', 'description'],
+            tier: SearchTier.STANDARD,
+            ftsColumn: 'search_vector',
+            dictionary: {
+                table: 'test_products_words',
+                lexemeTable: 'test_products_lexemes',
+                frequentNdocThreshold: 2000,
+            },
+        });
+
+        const start = Date.now();
+        const result = await dictEngine.search({ query: 'historicfrequent' });
+        const duration = Date.now() - start;
+
+        expect(duration).toBeLessThan(100);
+        expect(result.data.length).toBeGreaterThan(0);
+        expect(result.metadata?.path).toBe('fts_recency');
+        expect((result.data[0] as any).name).toBe('Historical Artifact');
     });
 });

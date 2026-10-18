@@ -1151,12 +1151,12 @@ describe('TrigramSearchEngine — path metadata & warmup (#Turn6 & #Turn10)', ()
             expect(lexemeQueries).toBe(2);
         });
 
-        it('routes single ultra-frequent token (ndoc >= 10000) to recency_pk (id DESC) without filters (#Turn18)', async () => {
+        it('routes single ultra-frequent token (ndoc >= 10000) to recency_pk (id DESC) without filters (#Turn18, #Turn19)', async () => {
             const executedSqls: string[] = [];
             const query = jest.fn().mockImplementation((sql: string, params: unknown[]) => {
                 executedSqls.push(sql);
                 if (sql.includes('words_lexemes')) {
-                    return Promise.resolve([{ tok: 'police', lex: 'polic', ndoc: 33000 }]);
+                    return Promise.resolve([{ tok: 'police', lex: 'polic', ndoc: 33000, ndoc_recent: 100 }]);
                 }
                 if (sql.includes('to_tsvector') && params && params[0] === 'police') {
                     return Promise.resolve([{ id: 99, title: 'Police report' }]);
@@ -1183,6 +1183,204 @@ describe('TrigramSearchEngine — path metadata & warmup (#Turn6 & #Turn10)', ()
             expect(ftsSql).toBeDefined();
             expect(ftsSql).toContain('ORDER BY "id" DESC');
             expect(ftsSql).not.toContain('ORDER BY ("id" + 0) DESC');
+        });
+
+        it('routes single ultra-frequent token with low recent density (ndoc >= 10000, ndoc_recent < 20) to safe recency ((id + 0) DESC) (#Turn19)', async () => {
+            const executedSqls: string[] = [];
+            const query = jest.fn().mockImplementation((sql: string, params: unknown[]) => {
+                executedSqls.push(sql);
+                if (sql.includes('words_lexemes')) {
+                    // Ultra-frequent historically (33000) but low recent density (5 < 20)
+                    return Promise.resolve([{ tok: 'historic', lex: 'histor', ndoc: 33000, ndoc_recent: 5 }]);
+                }
+                if (sql.includes('to_tsvector') && params && params[0] === 'historic') {
+                    return Promise.resolve([{ id: 99, title: 'Historic report' }]);
+                }
+                return Promise.resolve([]);
+            });
+
+            const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+            const engine = new TrigramSearchEngine(adapter, {
+                ...BASE_CONFIG,
+                tier: SearchTier.STANDARD,
+                dictionary: {
+                    table: 'words_dictionary',
+                    lexemeTable: 'words_lexemes',
+                    frequentNdocThreshold: 2000,
+                },
+            });
+
+            const res = await engine.search({ query: 'historic' });
+            expect(res.data.length).toBe(1);
+
+            // Verify fallback to safe GIN bitmap scan ("id" + 0) DESC
+            const ftsSql = executedSqls.find(s => s.includes('FROM "articles"'));
+            expect(ftsSql).toBeDefined();
+            expect(ftsSql).toContain('ORDER BY ("id" + 0) DESC');
+            expect(ftsSql).not.toContain('ORDER BY "id" DESC');
+        });
+
+        it('strictly forbids recency_pk when languageColumn is configured (#Turn19)', async () => {
+            const executedSqls: string[] = [];
+            const query = jest.fn().mockImplementation((sql: string, params: unknown[]) => {
+                executedSqls.push(sql);
+                if (sql.includes('words_lexemes')) {
+                    return Promise.resolve([{ tok: 'police', lex: 'polic', ndoc: 33000, ndoc_recent: 100 }]);
+                }
+                if (sql.includes('to_tsvector') && params && params[0] === 'police') {
+                    return Promise.resolve([{ id: 99, title: 'Police report' }]);
+                }
+                return Promise.resolve([]);
+            });
+
+            const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+            const engine = new TrigramSearchEngine(adapter, {
+                ...BASE_CONFIG,
+                tier: SearchTier.STANDARD,
+                languageColumn: 'lang',
+                dictionary: {
+                    table: 'words_dictionary',
+                    lexemeTable: 'words_lexemes',
+                    frequentNdocThreshold: 2000,
+                },
+            });
+
+            const res = await engine.search({ query: 'police', language: 'en' });
+            expect(res.data.length).toBe(1);
+
+            // languageColumn acts as selective filter, forbidding recency_pk
+            const ftsSql = executedSqls.find(s => s.includes('FROM "articles"'));
+            expect(ftsSql).toBeDefined();
+            expect(ftsSql).not.toContain('ORDER BY "id" DESC');
+        });
+
+        it('fts_corrected routes changnig -> changing to recency via stem chang (#Turn19 Bug #1)', async () => {
+            const executedCalls: { sql: string; params?: unknown[] }[] = [];
+            const query = jest.fn().mockImplementation((sql: string, params: unknown[]) => {
+                executedCalls.push({ sql, params });
+                // 1. Initial FTS on 'changnig' returns 0 rows
+                if (sql.includes('websearch_to_tsquery') && params && params[0] === 'changnig') {
+                    return Promise.resolve([]);
+                }
+                // 2. ILIKE on 'changnig' returns 0 rows
+                if (sql.includes('ILIKE') && params && params[0] === 'changnig') {
+                    return Promise.resolve([]);
+                }
+                // 3. Exact word check in dictionary
+                if (sql.includes('WHERE word = ANY')) {
+                    return Promise.resolve([]);
+                }
+                // 4. SymSpell deletes query returns 'changing' (word ndoc = 360)
+                if (sql.includes('words_dictionary_deletes')) {
+                    return Promise.resolve([{ word: 'changing', ndoc: 360 }]);
+                }
+                // 5. Stem resolution for corrected query 'changing' -> stem 'chang' has ndoc=9787 (>= 2000 threshold)
+                if (sql.includes('words_lexemes')) {
+                    return Promise.resolve([{ tok: 'changing', lex: 'chang', ndoc: 9787, ndoc_recent: 5 }]);
+                }
+                // 6. fts_corrected executes with ORDER BY (id + 0) DESC (recency)
+                if (sql.includes('websearch_to_tsquery') && params && params[0] === 'changing') {
+                    return Promise.resolve([{ id: 42, title: 'Times are changing' }]);
+                }
+                return Promise.resolve([]);
+            });
+
+            const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+            const engine = new TrigramSearchEngine(adapter, {
+                ...BASE_CONFIG,
+                tier: SearchTier.STANDARD,
+                dictionary: {
+                    table: 'words_dictionary',
+                    deletesTable: 'words_dictionary_deletes',
+                    lexemeTable: 'words_lexemes',
+                    frequentNdocThreshold: 2000,
+                },
+            });
+
+            const res = await engine.search({ query: 'changnig' });
+            expect(res.data.length).toBe(1);
+            expect(res.metadata?.path).toBe('dictionary_fuzzy');
+            expect(res.metadata?.correctedFrom).toBe('changnig');
+
+            // Verify fts_corrected used ORDER BY ("id" + 0) DESC because stem ndoc=9787 >= 2000
+            const correctedCall = executedCalls.find(c => c.sql.includes('websearch_to_tsquery') && c.params?.[0] === 'changing');
+            expect(correctedCall).toBeDefined();
+            expect(correctedCall!.sql).toContain('ORDER BY ("id" + 0) DESC');
+        });
+
+        it('fts_corrected routes asutralia -> australia to recency_pk (#Turn19 Bug #1)', async () => {
+            const executedCalls: { sql: string; params?: unknown[] }[] = [];
+            const query = jest.fn().mockImplementation((sql: string, params: unknown[]) => {
+                executedCalls.push({ sql, params });
+                if (sql.includes('websearch_to_tsquery') && params && params[0] === 'asutralia') {
+                    return Promise.resolve([]);
+                }
+                if (sql.includes('ILIKE') && params && params[0] === 'asutralia') {
+                    return Promise.resolve([]);
+                }
+                if (sql.includes('WHERE word = ANY')) {
+                    return Promise.resolve([]);
+                }
+                if (sql.includes('words_dictionary_deletes')) {
+                    return Promise.resolve([{ word: 'australia', ndoc: 9978 }]);
+                }
+                if (sql.includes('words_lexemes')) {
+                    return Promise.resolve([{ tok: 'australia', lex: 'australia', ndoc: 11428, ndoc_recent: 150 }]);
+                }
+                if (sql.includes('websearch_to_tsquery') && params && params[0] === 'australia') {
+                    return Promise.resolve([{ id: 101, title: 'Visit Australia' }]);
+                }
+                return Promise.resolve([]);
+            });
+
+            const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+            const engine = new TrigramSearchEngine(adapter, {
+                ...BASE_CONFIG,
+                tier: SearchTier.STANDARD,
+                dictionary: {
+                    table: 'words_dictionary',
+                    deletesTable: 'words_dictionary_deletes',
+                    lexemeTable: 'words_lexemes',
+                    frequentNdocThreshold: 2000,
+                },
+            });
+
+            const res = await engine.search({ query: 'asutralia' });
+            expect(res.data.length).toBe(1);
+            expect(res.metadata?.path).toBe('dictionary_fuzzy');
+            expect(res.metadata?.correctedFrom).toBe('asutralia');
+
+            // Verify fts_corrected used ORDER BY "id" DESC (recency_pk) because stem ndoc=11428 >= 10000 and ndoc_recent=150 >= 20
+            const correctedCall = executedCalls.find(c => c.sql.includes('websearch_to_tsquery') && c.params?.[0] === 'australia');
+            expect(correctedCall).toBeDefined();
+            expect(correctedCall!.sql).toContain('ORDER BY "id" DESC');
+        });
+
+        it('clearDictionaryCache() and resetDictionaryCache() invalidate cache and bump version (#Turn19)', () => {
+            const adapter: DatabaseAdapter = { query: jest.fn(), execute: jest.fn(), transaction: jest.fn() };
+            const engine = new TrigramSearchEngine(adapter, {
+                ...BASE_CONFIG,
+                tier: SearchTier.STANDARD,
+                dictionary: {
+                    table: 'words_dictionary',
+                },
+            });
+
+            const initialVersion = engine.dictCache.version;
+            expect(initialVersion).toBe(1);
+
+            engine.dictCache.setWord('hello', true, 100);
+            engine.dictCache.setLexeme('english', 'hello', 'hello', 100, 25);
+            expect(engine.dictCache.getWord('hello')).toBeDefined();
+            expect(engine.dictCache.getLexeme('english', 'hello')).toBeDefined();
+
+            engine.resetDictionaryCache();
+            expect(engine.dictCache.version).toBe(2);
+            expect(engine.dictCache.getWord('hello')).toBeUndefined();
+            expect(engine.dictCache.getLexeme('english', 'hello')).toBeUndefined();
+
+            engine.clearDictionaryCache();
+            expect(engine.dictCache.version).toBe(3);
         });
     });
 });
