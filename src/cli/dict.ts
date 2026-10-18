@@ -135,8 +135,61 @@ export async function createDictionary(options: DictCreateOptions): Promise<void
         }
         console.log(pc.green(`   ✓ Atomic swap completed in ${((performance.now() - s5)).toFixed(2)}ms`));
 
+        // Step 6: Create or update SymSpell delete-1 variants table (#Turn17, #Turn18)
+        const deletesTable = `${finalName}_deletes`;
+        const quotedDeletesTable = SqlSanitizer.quoteIdentifier(deletesTable, 'deletesTable');
+        const deletesIndex = `idx_${finalName}_del`;
+        console.log(pc.yellow(`6/7 Precomputing SymSpell delete-1 variants in ${deletesTable}...`));
+        const s6 = performance.now();
+        await client.query(`
+            DROP TABLE IF EXISTS ${quotedDeletesTable};
+            CREATE TABLE ${quotedDeletesTable} AS
+            WITH words AS (
+                SELECT word, ndoc FROM ${quotedFinalTable} WHERE length(word) >= 3
+            ),
+            deletions AS (
+                SELECT word as delete_variant, word, ndoc FROM words
+                UNION ALL
+                SELECT 
+                    substring(word from 1 for i - 1) || substring(word from i + 1) as delete_variant,
+                    word,
+                    ndoc
+                FROM words,
+                LATERAL generate_series(1, length(word)) AS i
+                WHERE length(word) > 3
+            )
+            SELECT DISTINCT delete_variant, word, ndoc
+            FROM deletions
+            WHERE length(delete_variant) >= 2;
+
+            CREATE INDEX ${deletesIndex} ON ${quotedDeletesTable} (delete_variant);
+            ANALYZE ${quotedDeletesTable};
+        `);
+        console.log(pc.green(`   ✓ SymSpell table built in ${((performance.now() - s6) / 1000).toFixed(2)}s`));
+
+        // Step 7: Create or update stemmed lexemes table for stem routing (#Turn17, #Turn18)
+        const baseTable = table;
+        const lexTable = `${baseTable}_lexemes`;
+        const quotedLexTable = SqlSanitizer.quoteIdentifier(lexTable, 'lexTable');
+        const lexIndex = `idx_${baseTable}_lex`;
+        const ftsLang = SqlSanitizer.validateLanguage(language);
+        console.log(pc.yellow(`7/7 Building stemmed lexemes frequency table ${lexTable} (lang: ${ftsLang})...`));
+        const s7 = performance.now();
+        await client.query(`
+            DROP TABLE IF EXISTS ${quotedLexTable};
+            CREATE TABLE ${quotedLexTable} AS
+            SELECT word as lexeme, ndoc
+            FROM ts_stat('SELECT to_tsvector(' || quote_literal('${ftsLang}') || ', ' || quote_ident('${column}') || ') FROM ' || quote_ident('${table}'));
+
+            CREATE UNIQUE INDEX ${lexIndex} ON ${quotedLexTable} (lexeme);
+            ANALYZE ${quotedLexTable};
+        `);
+        console.log(pc.green(`   ✓ Lexemes table built in ${((performance.now() - s7) / 1000).toFixed(2)}s`));
+
         // Stats
         const countRes = await client.query(`SELECT COUNT(*) as cnt FROM ${quotedFinalTable};`);
+        const delCountRes = await client.query(`SELECT COUNT(*) as cnt FROM ${quotedDeletesTable};`);
+        const lexCountRes = await client.query(`SELECT COUNT(*) as cnt FROM ${quotedLexTable};`);
         const sizeRes = await client.query(`
             SELECT 
                 pg_size_pretty(pg_relation_size('${quotedFinalTable}')) as table_size,
@@ -147,6 +200,8 @@ export async function createDictionary(options: DictCreateOptions): Promise<void
         console.log(pc.bold(pc.green(`\n🎉 Dictionary created successfully in ${totalElapsed}s!`)));
         console.log(`   Table:      ${finalName}`);
         console.log(`   Words:      ${Number(countRes.rows[0].cnt).toLocaleString()}`);
+        console.log(`   Deletes:    ${Number(delCountRes.rows[0].cnt).toLocaleString()} (${deletesTable})`);
+        console.log(`   Lexemes:    ${Number(lexCountRes.rows[0].cnt).toLocaleString()} (${lexTable})`);
         console.log(`   Table Size: ${sizeRes.rows[0].table_size}`);
         console.log(`   Total Size: ${sizeRes.rows[0].total_size}`);
 

@@ -205,18 +205,20 @@ async function runConcurrentBenchDuration(
             const end = performance.now();
             const ms = end - start;
             latencies.push(ms);
-            samples.push({
-                ms,
-                category: item.category,
-                path: String(res.metadata?.path ?? '?'),
-                roundTrips: res.metadata?.roundTrips as number | undefined,
-                timings: res.metadata?.timings as Record<string, number> | undefined,
-                q: item.q,
-                correctedQuery: res.metadata?.correctedQuery as string | undefined,
-                minNdoc: res.metadata?.minNdoc as number | undefined,
-                correctedOrderBy: res.metadata?.correctedOrderBy as string | undefined,
-                ftsCorrectedMs: (res.metadata?.timings as any)?.fts_corrected_ms,
-            });
+            if (samples.length < 5000) {
+                samples.push({
+                    ms,
+                    category: item.category,
+                    path: String(res.metadata?.path ?? '?'),
+                    roundTrips: res.metadata?.roundTrips as number | undefined,
+                    timings: res.metadata?.timings as Record<string, number> | undefined,
+                    q: item.q,
+                    correctedQuery: res.metadata?.correctedQuery as string | undefined,
+                    minNdoc: res.metadata?.minNdoc as number | undefined,
+                    correctedOrderBy: res.metadata?.correctedOrderBy as string | undefined,
+                    ftsCorrectedMs: (res.metadata?.timings as any)?.fts_corrected_ms,
+                });
+            }
         }
     };
 
