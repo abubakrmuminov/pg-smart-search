@@ -1,59 +1,59 @@
 === pg_stat_statements Log ===
-Started: 2026-10-16T18:09:21.923Z
+Started: 2026-10-18T15:08:56.232Z
 
 
-[2026-10-16T18:09:57.044Z] === Top 10 pg_stat_statements (Cold C=1) ===
+[2026-10-18T15:09:31.344Z] === Top 10 pg_stat_statements (Cold C=1) ===
 Query                                                Calls   Total(ms)    Mean(ms)      Rows
 --------------------------------------------------------------------------------------------
-SELECT * FROM "hadiths" WHERE ("text" ILIKE $4 |      1914     6404.24        3.35     12299
-SELECT *, ts_rank("search_vector", websearch_to_      3563     3437.53        0.96     31063
-SELECT *, $4 as relevance FROM "hadiths" WHERE (       225     3238.67       14.39      4725
-SELECT DISTINCT word, ndoc FROM "hadiths_words_d      1914      297.73        0.16      5263
-SELECT count(*)::int as token_count, min(l.ndoc)      2796      297.46        0.11      2796
-WITH candidates AS MATERIALIZED ( SELECT t.*, GR       698      205.23        0.29         0
-SELECT word, ndoc, similarity(word, $1) as sim F       810      189.99        0.23      1078
-SELECT word, ndoc FROM "hadiths_words" WHERE wor      1914      160.42        0.08         0
-SELECT COALESCE(state, $1) as state, COALESCE(wa       149       86.95        0.58       272
-SELECT pg_cancel_backend($1)                           199       10.29        0.05       199
+SELECT * FROM "hadiths" WHERE ("text" ILIKE $4 |      2156    10293.06        4.77     13360
+SELECT *, ts_rank("search_vector", websearch_to_      4021     3620.47        0.90     34942
+SELECT *, $4 as relevance FROM "hadiths" WHERE (       262     3322.32       12.68      5355
+SELECT DISTINCT word, ndoc FROM "hadiths_words_d      2156      399.63        0.19      4890
+WITH candidates AS MATERIALIZED ( SELECT t.*, GR       777      364.82        0.47       168
+SELECT word, ndoc, similarity(word, $1) as sim F       953      251.37        0.26      1679
+SELECT COALESCE(state, $1) as state, COALESCE(wa       149       63.66        0.43       279
+SELECT q.tok, q.lex, COALESCE(l.ndoc, $3)::int a       153       51.68        0.34       153
+SELECT word, ndoc FROM "hadiths_words" WHERE wor       118       17.47        0.15         0
+SELECT pg_cancel_backend($1)                           200       14.81        0.07       200
 
-[2026-10-16T18:11:19.612Z] === Top 10 pg_stat_statements (Cold C=8) ===
+[2026-10-18T15:10:53.373Z] === Top 10 pg_stat_statements (Cold C=8) ===
 Query                                                Calls   Total(ms)    Mean(ms)      Rows
 --------------------------------------------------------------------------------------------
-SELECT * FROM "hadiths" WHERE ("text" ILIKE $4 |      7931    30156.13        3.80     50935
-SELECT *, $4 as relevance FROM "hadiths" WHERE (       917    16529.77       18.03     19257
-SELECT *, ts_rank("search_vector", websearch_to_     14395    15953.39        1.11    121787
-SELECT count(*)::int as token_count, min(l.ndoc)     11577     1306.50        0.11     11577
-SELECT DISTINCT word, ndoc FROM "hadiths_words_d      7931     1260.17        0.16     21804
-WITH candidates AS MATERIALIZED ( SELECT t.*, GR      2894      978.25        0.34         0
-SELECT word, ndoc, similarity(word, $1) as sim F      3357      907.53        0.27      4450
-SELECT word, ndoc FROM "hadiths_words" WHERE wor      7931      665.18        0.08         0
-SELECT COALESCE(state, $1) as state, COALESCE(wa       149      117.95        0.79       378
-SELECT pg_cancel_backend($1)                           897       55.58        0.06       897
+SELECT * FROM "hadiths" WHERE ("text" ILIKE $4 |     10259    64415.89        6.28     63882
+SELECT *, ts_rank("search_vector", websearch_to_     18929    20972.62        1.11    162392
+SELECT *, $4 as relevance FROM "hadiths" WHERE (      1235    20539.86       16.63     25179
+WITH candidates AS MATERIALIZED ( SELECT t.*, GR      3661     2094.97        0.57       756
+SELECT DISTINCT word, ndoc FROM "hadiths_words_d     10259     1660.22        0.16     23436
+SELECT word, ndoc, similarity(word, $1) as sim F      4495     1323.67        0.29      8098
+SELECT COALESCE(state, $1) as state, COALESCE(wa       149       93.64        0.63       358
+SELECT pg_cancel_backend($1)                          1135       84.22        0.07      1135
+SELECT *, $4 as relevance FROM "hadiths" WHERE (        37       22.85        0.62       777
+SELECT set_config($1, $2, $3)                          468       14.06        0.03       468
 
-[2026-10-16T18:12:41.896Z] === Top 10 pg_stat_statements (Cold C=32) ===
+[2026-10-18T15:12:15.834Z] === Top 10 pg_stat_statements (Cold C=32) ===
 Query                                                Calls   Total(ms)    Mean(ms)      Rows
 --------------------------------------------------------------------------------------------
-SELECT * FROM "hadiths" WHERE ("text" ILIKE $4 |      8303    32036.38        3.86     53346
-SELECT *, $4 as relevance FROM "hadiths" WHERE (       933    16907.62       18.12     19593
-SELECT *, ts_rank("search_vector", websearch_to_     14434    15350.01        1.06    116078
-SELECT count(*)::int as token_count, min(l.ndoc)     12111     1402.52        0.12     12111
-SELECT DISTINCT word, ndoc FROM "hadiths_words_d      8303     1379.98        0.17     22864
-WITH candidates AS MATERIALIZED ( SELECT t.*, GR      3032     1067.77        0.35         0
-SELECT word, ndoc, similarity(word, $1) as sim F      3516      974.11        0.28      4670
-SELECT word, ndoc FROM "hadiths_words" WHERE wor      8303      694.25        0.08         0
-SELECT COALESCE(state, $1) as state, COALESCE(wa       144      166.64        1.16       422
-SELECT pg_cancel_backend($1)                           694       51.15        0.07       694
+SELECT * FROM "hadiths" WHERE ("text" ILIKE $4 |     10396    65328.50        6.28     64648
+SELECT *, $4 as relevance FROM "hadiths" WHERE (      1308    22645.96       17.31     26943
+SELECT *, ts_rank("search_vector", websearch_to_     18420    20455.72        1.11    149916
+WITH candidates AS MATERIALIZED ( SELECT t.*, GR      3714     2147.01        0.58       777
+SELECT DISTINCT word, ndoc FROM "hadiths_words_d     10396     1781.38        0.17     23725
+SELECT word, ndoc, similarity(word, $1) as sim F      4558     1361.48        0.30      8122
+SELECT COALESCE(state, $1) as state, COALESCE(wa       143      188.39        1.32       423
+SELECT pg_cancel_backend($1)                          1430      101.75        0.07      1430
+SELECT *, $4 as relevance FROM "hadiths" WHERE (        37       21.91        0.59       777
+SELECT set_config($1, $2, $3)                          491       16.75        0.03       491
 
-[2026-10-16T18:14:05.364Z] === Top 10 pg_stat_statements (Cold C=64) ===
+[2026-10-18T15:13:38.114Z] === Top 10 pg_stat_statements (Cold C=64) ===
 Query                                                Calls   Total(ms)    Mean(ms)      Rows
 --------------------------------------------------------------------------------------------
-SELECT * FROM "hadiths" WHERE ("text" ILIKE $4 |      8230    31262.89        3.80     52863
-SELECT *, $4 as relevance FROM "hadiths" WHERE (       918    16282.75       17.74     19278
-SELECT *, ts_rank("search_vector", websearch_to_     14056    14455.43        1.03    110943
-SELECT count(*)::int as token_count, min(l.ndoc)     11984     1364.82        0.11     11984
-SELECT DISTINCT word, ndoc FROM "hadiths_words_d      8230     1361.18        0.17     22639
-WITH candidates AS MATERIALIZED ( SELECT t.*, GR      2892      990.76        0.34         0
-SELECT word, ndoc, similarity(word, $1) as sim F      3483      938.08        0.27      4621
-SELECT word, ndoc FROM "hadiths_words" WHERE wor      8230      690.03        0.08         0
-SELECT COALESCE(state, $1) as state, COALESCE(wa       137      227.44        1.66       459
-SELECT pg_cancel_backend($1)                           418       33.25        0.08       418
+SELECT * FROM "hadiths" WHERE ("text" ILIKE $4 |     10769    68195.74        6.33     67062
+SELECT *, $4 as relevance FROM "hadiths" WHERE (      1265    22242.19       17.58     26523
+SELECT *, ts_rank("search_vector", websearch_to_     18329    20262.43        1.11    142836
+SELECT DISTINCT word, ndoc FROM "hadiths_words_d     10769     1812.75        0.17     24637
+SELECT word, ndoc, similarity(word, $1) as sim F      4717     1419.17        0.30      8437
+WITH candidates AS MATERIALIZED ( SELECT t.*, GR       958      789.38        0.82       399
+SELECT COALESCE(state, $1) as state, COALESCE(wa       135      228.78        1.69       421
+SELECT pg_cancel_backend($1)                           422       36.80        0.09       422
+SELECT *, $4 as relevance FROM "hadiths" WHERE (        38       22.61        0.59       798
+SELECT set_config($1, $2, $3)                          517       19.97        0.04       517

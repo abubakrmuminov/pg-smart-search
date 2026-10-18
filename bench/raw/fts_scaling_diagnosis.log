@@ -1,0 +1,81 @@
+=== FTS Scaling and Wait Event Diagnostic ===
+
+[GIN Metapage Info (idx_hadiths_fts)]
+{
+  "n_pending_pages": "0",
+  "n_pending_tuples": "0",
+  "n_total_pages": "3163",
+  "n_entries": "62774"
+}
+
+[Baseline C=1 Output]
+pgbench (16.14)
+transaction type: /tmp/fts_single.sql
+scaling factor: 1
+query mode: simple
+number of clients: 1
+number of threads: 1
+maximum number of tries: 1
+duration: 10 s
+number of transactions actually processed: 197
+number of failed transactions: 0 (0.000%)
+latency average = 50.948 ms
+latency stddev = 8.062 ms
+initial connection time = 7.221 ms
+tps = 19.621967 (without initial connection time)
+
+
+[Baseline C=64 Output]
+pgbench (16.14)
+transaction type: /tmp/fts_single.sql
+scaling factor: 1
+query mode: simple
+number of clients: 64
+number of threads: 12
+maximum number of tries: 1
+duration: 10 s
+number of transactions actually processed: 1192
+number of failed transactions: 0 (0.000%)
+latency average = 539.181 ms
+latency stddev = 235.099 ms
+initial connection time = 186.117 ms
+tps = 116.052833 (without initial connection time)
+
+
+[Wait Event Distribution during C=64 (polled every 200ms)]
+  CPU:active: 3108
+  Client:ClientRead: 3
+
+[Post-VACUUM & fastupdate=off C=1 Output]
+pgbench (16.14)
+transaction type: /tmp/fts_single.sql
+scaling factor: 1
+query mode: simple
+number of clients: 1
+number of threads: 1
+maximum number of tries: 1
+duration: 10 s
+number of transactions actually processed: 196
+number of failed transactions: 0 (0.000%)
+latency average = 51.180 ms
+latency stddev = 8.926 ms
+initial connection time = 6.733 ms
+tps = 19.532642 (without initial connection time)
+
+
+[Post-VACUUM & fastupdate=off C=64 Output]
+pgbench (16.14)
+transaction type: /tmp/fts_single.sql
+scaling factor: 1
+query mode: simple
+number of clients: 64
+number of threads: 12
+maximum number of tries: 1
+duration: 10 s
+number of transactions actually processed: 1283
+number of failed transactions: 0 (0.000%)
+latency average = 512.393 ms
+latency stddev = 218.994 ms
+initial connection time = 142.623 ms
+tps = 119.597567 (without initial connection time)
+

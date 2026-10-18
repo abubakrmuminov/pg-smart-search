@@ -19,7 +19,7 @@ async function monitor() {
             const relevantLines = out
                 .trim()
                 .split('\n')
-                .filter(l => l.includes('pg-bench-db') || l.includes('pg-bench-runner'))
+                .filter(l => l.includes('pg-bench-db') || l.includes('pg-bench-runner') || l.includes('bench'))
                 .map(l => `[${ts}]\t${l}`);
             if (relevantLines.length > 0) {
                 await fs.appendFile(logPath, relevantLines.join('\n') + '\n');

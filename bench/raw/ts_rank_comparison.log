@@ -1,0 +1,35 @@
+=== EXPLAIN (ANALYZE, VERBOSE, BUFFERS) sum(ts_rank) ===
+Aggregate  (cost=11511.42..11511.43 rows=1 width=4) (actual time=11.131..11.134 rows=1 loops=1)
+  Output: sum(ts_rank(search_vector, '''strike'''::tsquery))
+  Buffers: shared hit=4061
+  ->  Bitmap Heap Scan on public.hadiths  (cost=47.11..11486.76 rows=4933 width=76) (actual time=4.017..9.228 rows=4799 loops=1)
+        Output: id, text, source, search_vector
+        Recheck Cond: (hadiths.search_vector @@ '''strike'''::tsquery)
+        Heap Blocks: exact=4054
+        Buffers: shared hit=4061
+        ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..45.87 rows=4933 width=0) (actual time=2.476..2.476 rows=4799 loops=1)
+              Index Cond: (hadiths.search_vector @@ '''strike'''::tsquery)
+              Buffers: shared hit=7
+Query Identifier: 6353198557345315375
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.355 ms
+Execution Time: 11.339 ms
+
+=== EXPLAIN (ANALYZE, VERBOSE, BUFFERS) sum(ts_rank_cd) ===
+Aggregate  (cost=11511.42..11511.43 rows=1 width=4) (actual time=286.126..286.128 rows=1 loops=1)
+  Output: sum(ts_rank_cd(search_vector, '''strike'''::tsquery))
+  Buffers: shared hit=4061
+  ->  Bitmap Heap Scan on public.hadiths  (cost=47.11..11486.76 rows=4933 width=76) (actual time=3.020..13.246 rows=4799 loops=1)
+        Output: id, text, source, search_vector
+        Recheck Cond: (hadiths.search_vector @@ '''strike'''::tsquery)
+        Heap Blocks: exact=4054
+        Buffers: shared hit=4061
+        ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..45.87 rows=4933 width=0) (actual time=2.097..2.098 rows=4799 loops=1)
+              Index Cond: (hadiths.search_vector @@ '''strike'''::tsquery)
+              Buffers: shared hit=7
+Query Identifier: -6685422147643499618
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.413 ms
+Execution Time: 286.307 ms

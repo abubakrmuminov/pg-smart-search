@@ -57,6 +57,18 @@ function generateTypoEn(word: string, seed: number): { typo: string; type: strin
     return { typo: word, type: 'none' };
 }
 
+function generateTypo2En(word: string, seed: number): { typo: string; type: string } {
+    let current = word;
+    // Step 1: first edit
+    const first = generateTypoEn(current, seed);
+    current = first.typo;
+    // Step 2: second edit
+    const second = generateTypoEn(current, seed + 17);
+    return { typo: second.typo, type: `${first.type}+${second.type}` };
+}
+
+
+
 // Generate symmetric delete variants for token on client: token itself + 1-deletions + transpositions
 function generateSymSpellVariants(token: string): string[] {
     const set = new Set<string>();
@@ -150,7 +162,24 @@ async function run() {
         console.log(`Generated ${validSamples.length} clean non-word typos.`);
         const trainSet = validSamples.slice(0, 500);
         const testSet = validSamples.slice(500, 1000);
-        console.log(`Split: ${trainSet.length} train / ${testSet.length} test.\n`);
+
+        const edit2Samples: Sample[] = [];
+        let edit2CandidateIdx = 10000;
+        for (const row of sampledWordsRes.rows) {
+            if (edit2Samples.length >= 200) break;
+            const res = generateTypo2En(row.word, edit2CandidateIdx++);
+            if (res.typo === row.word) continue;
+            if (dictWords.has(res.typo.toLowerCase())) continue; // formed real word
+            if (QueryProcessor.osaDistance(res.typo, row.word) !== 2) continue; // strictly distance 2
+            edit2Samples.push({
+                original: row.word,
+                typo: res.typo,
+                type: res.type,
+            });
+        }
+        console.log(`Generated ${edit2Samples.length} clean non-word edit-2 typos.`);
+
+        console.log(`Split: ${trainSet.length} train / ${testSet.length} test / ${edit2Samples.length} edit-2.\n`);
 
         // Evaluator function for SymSpell
         const evaluateSymSpell = async (dataset: Sample[], name: string) => {
@@ -234,14 +263,25 @@ async function run() {
         console.log('Running Test Set (500)...');
         const testResult = await evaluateSymSpell(testSet, 'Test Set (500)');
 
-        console.log('\n' + '='.repeat(80));
-        console.log('📊 ACCURACY & PERFORMANCE RESULTS: SYMSPELL SYMMETRIC DELETE');
-        console.log('='.repeat(80));
-        console.log(`Dataset      | Top-1 Raw    | Top-1 Lex    | Avg Variants | Latency p50 | Latency p95`);
-        console.log('-'.repeat(80));
-        console.log(`${trainResult.name.padEnd(12)} | ${trainResult.top1Raw}/500 (${trainResult.top1RawPct}%) | ${trainResult.top1Lex}/500 (${trainResult.top1LexPct}%) | ${trainResult.avgVariants.padStart(12)} | ${trainResult.p50.padStart(9)}ms | ${trainResult.p95.padStart(9)}ms`);
-        console.log(`${testResult.name.padEnd(12)} | ${testResult.top1Raw}/500 (${testResult.top1RawPct}%) | ${testResult.top1Lex}/500 (${testResult.top1LexPct}%) | ${testResult.avgVariants.padStart(12)} | ${testResult.p50.padStart(9)}ms | ${testResult.p95.padStart(9)}ms`);
-        console.log('='.repeat(80));
+        console.log('Running Edit-2 Set (200)...');
+        const edit2Result = await evaluateSymSpell(edit2Samples, 'Edit-2 Set (200)');
+
+        const out = [
+            '='.repeat(80),
+            '📊 ACCURACY & PERFORMANCE RESULTS: SYMSPELL SYMMETRIC DELETE',
+            '='.repeat(80),
+            `Dataset           | Top-1 Raw    | Top-1 Lex    | Avg Variants | Latency p50 | Latency p95`,
+            '-'.repeat(80),
+            `${trainResult.name.padEnd(17)} | ${trainResult.top1Raw}/500 (${trainResult.top1RawPct}%) | ${trainResult.top1Lex}/500 (${trainResult.top1LexPct}%) | ${trainResult.avgVariants.padStart(12)} | ${trainResult.p50.padStart(9)}ms | ${trainResult.p95.padStart(9)}ms`,
+            `${testResult.name.padEnd(17)} | ${testResult.top1Raw}/500 (${testResult.top1RawPct}%) | ${testResult.top1Lex}/500 (${testResult.top1LexPct}%) | ${testResult.avgVariants.padStart(12)} | ${testResult.p50.padStart(9)}ms | ${testResult.p95.padStart(9)}ms`,
+            `${edit2Result.name.padEnd(17)} | ${edit2Result.top1Raw}/200 (${edit2Result.top1RawPct}%) | ${edit2Result.top1Lex}/200 (${edit2Result.top1LexPct}%) | ${edit2Result.avgVariants.padStart(12)} | ${edit2Result.p50.padStart(9)}ms | ${edit2Result.p95.padStart(9)}ms`,
+            '='.repeat(80)
+        ].join('\n');
+
+        console.log('\n' + out);
+        const fs = require('fs');
+        fs.writeFileSync('bench/raw/eval_symspell_edit2.log', out + '\n', 'utf-8');
+        console.log('Saved to bench/raw/eval_symspell_edit2.log');
 
     } finally {
         client.release();
