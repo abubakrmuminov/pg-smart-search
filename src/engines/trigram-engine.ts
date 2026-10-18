@@ -128,8 +128,8 @@ export interface SearchOptions {
     abortSignal?: AbortSignal;
     /** If true, skips the expensive COUNT(*) OVER() calculation (v1.3.1+) */
     skipTotalCount?: boolean;
-    /** Optional ordering preference for FTS ('relevance' via ts_rank, 'recency' via (id + 0) DESC, or 'auto', #Turn12, #Turn13) */
-    orderBy?: 'relevance' | 'recency' | 'auto';
+    /** Optional ordering preference for FTS ('relevance' via ts_rank, 'recency' via (id + 0) DESC, 'recency_pk' via id DESC, or 'auto', #Turn12, #Turn13, #Turn18) */
+    orderBy?: 'relevance' | 'recency' | 'recency_pk' | 'auto';
 }
 
 /** Health status returned by TrigramSearchEngine.health() */
@@ -164,14 +164,79 @@ interface InFlightEntry {
     attachSubscriber: (callerSignal?: AbortSignal) => void;
 }
 
+/**
+ * In-memory LRU cache for dictionary metadata (word existence and lexeme document frequencies).
+ * Eliminates redundant database round-trips for exact token verification and stem routing (#Turn18).
+ */
+export class DictionaryMetadataCache {
+    private wordCache = new Map<string, { exists: boolean; ndoc: number }>();
+    private lexemeCache = new Map<string, { lexeme: string; ndoc: number }>();
+    private readonly maxEntries: number;
+    public version: number = 1;
+
+    constructor(maxEntries = 50_000) {
+        this.maxEntries = maxEntries;
+    }
+
+    getWord(word: string): { exists: boolean; ndoc: number } | undefined {
+        const entry = this.wordCache.get(word);
+        if (entry) {
+            this.wordCache.delete(word);
+            this.wordCache.set(word, entry);
+        }
+        return entry;
+    }
+
+    setWord(word: string, exists: boolean, ndoc: number): void {
+        if (this.wordCache.size >= this.maxEntries && !this.wordCache.has(word)) {
+            const first = this.wordCache.keys().next().value;
+            if (first !== undefined) this.wordCache.delete(first);
+        }
+        this.wordCache.set(word, { exists, ndoc });
+    }
+
+    getLexeme(lang: string, token: string): { lexeme: string; ndoc: number } | undefined {
+        const key = `${lang}:${token}`;
+        const entry = this.lexemeCache.get(key);
+        if (entry) {
+            this.lexemeCache.delete(key);
+            this.lexemeCache.set(key, entry);
+        }
+        return entry;
+    }
+
+    setLexeme(lang: string, token: string, lexeme: string, ndoc: number): void {
+        const key = `${lang}:${token}`;
+        if (this.lexemeCache.size >= this.maxEntries && !this.lexemeCache.has(key)) {
+            const first = this.lexemeCache.keys().next().value;
+            if (first !== undefined) this.lexemeCache.delete(first);
+        }
+        this.lexemeCache.set(key, { lexeme, ndoc });
+    }
+
+    clear(): void {
+        this.wordCache.clear();
+        this.lexemeCache.clear();
+        this.version++;
+    }
+}
+
 export class TrigramSearchEngine {
     private inFlightRequests = new Map<string, InFlightEntry>();
     public readonly metrics = new MetricsCollector();
+    public readonly dictCache = new DictionaryMetadataCache();
     private readonly liteStrategy: LiteStrategy;
     private readonly advancedStrategy: AdvancedStrategy;
     private readonly vectorStrategy: VectorStrategy;
     private readonly ftsStrategy: FTSStrategy;
     private activeFuzzyQueries = 0;
+
+    /**
+     * Resets the in-memory dictionary metadata cache (e.g. after dictionary rebuild).
+     */
+    public resetDictionaryCache(): void {
+        this.dictCache.clear();
+    }
 
     /**
      * Non-blocking protection for fuzzy queries against connection pool exhaustion.
@@ -501,61 +566,106 @@ export class TrigramSearchEngine {
         // - If FTS returns 0 rows, ILIKE and Dictionary Fuzzy run concurrently in parallel
         // =========================================================================
         if (this.config.dictionary) {
-            let effectiveOrderBy: 'recency' | 'relevance';
+            let effectiveOrderBy: 'recency' | 'recency_pk' | 'relevance';
             if (options.orderBy === 'recency') {
                 effectiveOrderBy = 'recency';
+            } else if (options.orderBy === 'recency_pk') {
+                effectiveOrderBy = 'recency_pk';
             } else if (options.orderBy === 'relevance') {
                 effectiveOrderBy = 'relevance';
             } else {
                 // 'auto' mode (default):
                 let isFrequent = false;
+                let isUltraFrequentSingleToken = false;
                 const tokens = normalized.match(/[\p{L}\p{N}]+/gu) || [];
                 const hasFilters = (options.filters && Object.keys(options.filters).length > 0) ||
                     Boolean(this.config.languageColumn && options.language);
 
-                // Route to recency only if ALL tokens are frequent and there are no selective filters (#Turn13, #Turn17)
+                // Route to recency only if ALL tokens are frequent and there are no selective filters (#Turn13, #Turn17, #Turn18)
                 if (tokens.length > 0 && !hasFilters) {
-                    const thresholdN = this.config.dictionary.frequentNdocThreshold ?? 2000;
+                    const thresholdN = this.config.dictionary.frequentNdocThreshold ?? 3000;
+                    const ftsLang = SqlSanitizer.validateLanguage(options.language);
                     const baseTable = this.config.dictionary.table.replace(/_words$/, '');
                     const lexTable = this.config.dictionary.lexemeTable || `${baseTable}_lexemes`;
                     const lexTableQuoted = SqlSanitizer.quoteIdentifier(lexTable, 'dictionary.lexemeTable');
 
-                    try {
-                        const ftsLang = language === 'ru' ? 'russian' : 'english';
-                        const freqRows = await this.adapter.query<{ token_count: number; min_ndoc: number }>(
-                            `SELECT count(*)::int as token_count, min(l.ndoc)::int as min_ndoc
-                             FROM (SELECT (tsvector_to_array(to_tsvector($2::regconfig, tok)))[1] as lex FROM unnest($1::text[]) as tok) q
-                             JOIN ${lexTableQuoted} l ON l.lexeme = q.lex`,
-                            [tokens, ftsLang],
-                            { signal: options.abortSignal },
-                        );
-                        if (
-                            freqRows[0] &&
-                            Number(freqRows[0].token_count) === tokens.length &&
-                            Number(freqRows[0].min_ndoc) > thresholdN
-                        ) {
-                            isFrequent = true;
+                    // Check in-memory lexeme cache first (#Turn18)
+                    const missingTokens: string[] = [];
+                    const cachedNdocs: number[] = [];
+
+                    for (const tok of tokens) {
+                        const cached = this.dictCache.getLexeme(ftsLang, tok);
+                        if (cached !== undefined) {
+                            cachedNdocs.push(cached.ndoc);
+                        } else {
+                            missingTokens.push(tok);
                         }
-                    } catch {
-                        // Fallback to dictTable if lexTable is not present
+                    }
+
+                    if (missingTokens.length === 0) {
+                        // All tokens resolved from in-memory cache! Zero DB round trips
+                        const minCachedNdoc = Math.min(...cachedNdocs);
+                        if (minCachedNdoc > thresholdN) {
+                            isFrequent = true;
+                            if (tokens.length === 1 && minCachedNdoc >= 10000) {
+                                isUltraFrequentSingleToken = true;
+                            }
+                        }
+                    } else {
                         try {
-                            const dictTable = SqlSanitizer.quoteIdentifier(this.config.dictionary.table, 'dictionary.table');
-                            const freqRows = await this.adapter.query<{ token_count: number; min_ndoc: number }>(
-                                `SELECT count(*)::int as token_count, min(ndoc)::int as min_ndoc FROM ${dictTable} WHERE word = ANY($1)`,
-                                [tokens],
+                            const freqRows = await this.adapter.query<{ tok: string; lex: string; ndoc: number }>(
+                                `SELECT q.tok, q.lex, COALESCE(l.ndoc, 0)::int as ndoc
+                                 FROM (SELECT tok, (tsvector_to_array(to_tsvector($2::regconfig, tok)))[1] as lex FROM unnest($1::text[]) as tok) q
+                                 LEFT JOIN ${lexTableQuoted} l ON l.lexeme = q.lex`,
+                                [missingTokens, ftsLang],
                                 { signal: options.abortSignal },
                             );
-                            if (
-                                freqRows[0] &&
-                                Number(freqRows[0].token_count) === tokens.length &&
-                                Number(freqRows[0].min_ndoc) > thresholdN
-                            ) {
-                                isFrequent = true;
+                            for (const r of freqRows as any[]) {
+                                const ndoc = Number(r.ndoc ?? r.min_ndoc ?? 0);
+                                const tok = r.tok ?? missingTokens[0];
+                                this.dictCache.setLexeme(ftsLang, tok, r.lex ?? tok, ndoc);
+                                cachedNdocs.push(ndoc);
                             }
-                        } catch {}
+                            if (cachedNdocs.length === tokens.length) {
+                                const minNdoc = Math.min(...cachedNdocs);
+                                if (minNdoc > thresholdN) {
+                                    isFrequent = true;
+                                    if (tokens.length === 1 && minNdoc >= 10000) {
+                                        isUltraFrequentSingleToken = true;
+                                    }
+                                }
+                            }
+                        } catch {
+                            // Fallback to dictTable if lexTable is not present
+                            try {
+                                const dictTable = SqlSanitizer.quoteIdentifier(this.config.dictionary.table, 'dictionary.table');
+                                const freqRows = await this.adapter.query<{ word: string; ndoc: number }>(
+                                    `SELECT word, ndoc FROM ${dictTable} WHERE word = ANY($1)`,
+                                    [missingTokens],
+                                    { signal: options.abortSignal },
+                                );
+                                const foundMap = new Map(freqRows.map(r => [r.word.toLowerCase(), Number(r.ndoc)]));
+                                for (const tok of missingTokens) {
+                                    const ndoc = foundMap.get(tok.toLowerCase()) ?? 0;
+                                    this.dictCache.setLexeme(ftsLang, tok, tok, ndoc);
+                                    cachedNdocs.push(ndoc);
+                                }
+                                if (cachedNdocs.length === tokens.length) {
+                                    const minNdoc = Math.min(...cachedNdocs);
+                                    if (minNdoc > thresholdN) {
+                                        isFrequent = true;
+                                        if (tokens.length === 1 && minNdoc >= 10000) {
+                                            isUltraFrequentSingleToken = true;
+                                        }
+                                    }
+                                }
+                            } catch {}
+                        }
                     }
                 }
-                effectiveOrderBy = isFrequent ? 'recency' : 'relevance';
+                effectiveOrderBy = isUltraFrequentSingleToken
+                    ? 'recency_pk'
+                    : (isFrequent ? 'recency' : 'relevance');
             }
 
             const t0 = performance.now();
@@ -568,7 +678,7 @@ export class TrigramSearchEngine {
                 orderBy: effectiveOrderBy,
             });
             const ftsFirstMs = performance.now() - tFtsStart;
-            path = effectiveOrderBy === 'recency' ? 'fts_recency' : 'fts_relevance';
+            path = (effectiveOrderBy === 'recency' || effectiveOrderBy === 'recency_pk') ? 'fts_recency' : 'fts_relevance';
 
             let ilikeMs: number | undefined;
             let dictLookupMs: number | undefined;
@@ -947,20 +1057,42 @@ export class TrigramSearchEngine {
 
         try {
             if (dict.deletesTable) {
-                // 1. Fast exact-match check for query tokens (~0.1ms B-tree lookup on 1-3 strings)
-                const exactRows = await this.adapter.query<{ word: string; ndoc: number }>(
-                    `SELECT word, ndoc FROM ${dictTable} WHERE word = ANY($1::text[]) AND ndoc >= $2`,
-                    [tokens, minNdoc],
-                    { signal: options.abortSignal },
-                );
-                this.metrics.recordDbLatency(Date.now() - startDb);
-
+                // 1. Fast in-memory / B-Tree exact-match check for query tokens (#Turn17, #Turn18)
+                const missingTokens: string[] = [];
                 const dictMap = new Map<string, number>();
-                for (const r of exactRows) {
-                    dictMap.set(r.word.toLowerCase(), Number(r.ndoc));
+
+                for (const tok of tokens) {
+                    const cached = this.dictCache.getWord(tok);
+                    if (cached !== undefined) {
+                        if (cached.exists) dictMap.set(tok, cached.ndoc);
+                    } else {
+                        missingTokens.push(tok);
+                    }
                 }
 
-                // If all tokens match dictionary exactly, no correction needed (#Turn17)
+                if (missingTokens.length > 0) {
+                    const exactRows = await this.adapter.query<{ word: string; ndoc: number }>(
+                        `SELECT word, ndoc FROM ${dictTable} WHERE word = ANY($1::text[]) AND ndoc >= $2`,
+                        [missingTokens, minNdoc],
+                        { signal: options.abortSignal },
+                    );
+                    this.metrics.recordDbLatency(Date.now() - startDb);
+
+                    const foundSet = new Set<string>();
+                    for (const r of exactRows) {
+                        const w = r.word.toLowerCase();
+                        dictMap.set(w, Number(r.ndoc));
+                        foundSet.add(w);
+                        this.dictCache.setWord(w, true, Number(r.ndoc));
+                    }
+                    for (const tok of missingTokens) {
+                        if (!foundSet.has(tok.toLowerCase())) {
+                            this.dictCache.setWord(tok.toLowerCase(), false, 0);
+                        }
+                    }
+                }
+
+                // If all tokens match dictionary exactly, no correction needed (#Turn17, #Turn18)
                 if (tokens.every(t => dictMap.has(t))) {
                     return null;
                 }

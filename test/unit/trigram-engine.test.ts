@@ -711,6 +711,38 @@ describe('TrigramSearchEngine — path metadata & warmup (#Turn6 & #Turn10)', ()
         expect(result.data).toEqual([]);
     });
 
+    it('calling search() WITHOUT external abortSignal triggers internal fuzzy timeout (fuzzyTimeoutMs) when query hangs (#Turn18)', async () => {
+        let abortedSignalSeen = false;
+        const query = jest.fn().mockImplementation((sql: string, params: unknown[], options?: any) => {
+            if (sql.includes('WITH candidates AS MATERIALIZED')) {
+                return new Promise((resolve, reject) => {
+                    const sig = options?.signal as AbortSignal | undefined;
+                    if (sig) {
+                        sig.addEventListener('abort', () => {
+                            abortedSignalSeen = true;
+                            const err: any = new Error('Query cancelled by internal timeout signal');
+                            err.name = 'AbortError';
+                            reject(err);
+                        });
+                    }
+                });
+            }
+            return Promise.resolve([]);
+        });
+        const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+        const engine = new TrigramSearchEngine(adapter, {
+            ...BASE_CONFIG,
+            tier: SearchTier.STANDARD,
+            fuzzyTimeoutMs: 20,
+        });
+
+        // Call search() WITHOUT external abortSignal
+        const result = await engine.search({ query: 'hangingquery' });
+        expect(abortedSignalSeen).toBe(true);
+        expect(result.metadata?.path).toBe('fuzzy_timeout');
+        expect(result.data).toEqual([]);
+    });
+
     it('releases semaphore slot in finally: 100 timeouts in a row, then successful query gets slot (#Turn10)', async () => {
         let callCount = 0;
         const query = jest.fn().mockImplementation((sql: string) => {
@@ -1079,6 +1111,78 @@ describe('TrigramSearchEngine — path metadata & warmup (#Turn6 & #Turn10)', ()
             const res = await engine.search({ query: 'strikes' });
             expect(res.data.length).toBe(1);
             expect(res.metadata?.path).toBe('fts_recency');
+        });
+
+        it('uses in-memory dictCache to eliminate repeat routing queries (#Turn18)', async () => {
+            let lexemeQueries = 0;
+            const query = jest.fn().mockImplementation((sql: string, params: unknown[]) => {
+                if (sql.includes('words_lexemes')) {
+                    lexemeQueries++;
+                    return Promise.resolve([{ tok: 'strikes', lex: 'strike', ndoc: 5000 }]);
+                }
+                if (sql.includes('to_tsvector') && params && params[0] === 'strikes') {
+                    return Promise.resolve([{ id: 1, title: 'Air strikes report' }]);
+                }
+                return Promise.resolve([]);
+            });
+
+            const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+            const engine = new TrigramSearchEngine(adapter, {
+                ...BASE_CONFIG,
+                tier: SearchTier.STANDARD,
+                dictionary: {
+                    table: 'words_dictionary',
+                    lexemeTable: 'words_lexemes',
+                    frequentNdocThreshold: 2000,
+                },
+            });
+
+            // First search: queries DB and caches lexeme
+            await engine.search({ query: 'strikes' });
+            expect(lexemeQueries).toBe(1);
+
+            // Second search: served 100% from in-memory dictCache without DB call
+            await engine.search({ query: 'strikes' });
+            expect(lexemeQueries).toBe(1);
+
+            // Resetting dictionary cache clears memory
+            engine.resetDictionaryCache();
+            await engine.search({ query: 'strikes' });
+            expect(lexemeQueries).toBe(2);
+        });
+
+        it('routes single ultra-frequent token (ndoc >= 10000) to recency_pk (id DESC) without filters (#Turn18)', async () => {
+            const executedSqls: string[] = [];
+            const query = jest.fn().mockImplementation((sql: string, params: unknown[]) => {
+                executedSqls.push(sql);
+                if (sql.includes('words_lexemes')) {
+                    return Promise.resolve([{ tok: 'police', lex: 'polic', ndoc: 33000 }]);
+                }
+                if (sql.includes('to_tsvector') && params && params[0] === 'police') {
+                    return Promise.resolve([{ id: 99, title: 'Police report' }]);
+                }
+                return Promise.resolve([]);
+            });
+
+            const adapter: DatabaseAdapter = { query, execute: jest.fn(), transaction: jest.fn() };
+            const engine = new TrigramSearchEngine(adapter, {
+                ...BASE_CONFIG,
+                tier: SearchTier.STANDARD,
+                dictionary: {
+                    table: 'words_dictionary',
+                    lexemeTable: 'words_lexemes',
+                    frequentNdocThreshold: 2000,
+                },
+            });
+
+            const res = await engine.search({ query: 'police' });
+            expect(res.data.length).toBe(1);
+
+            // Verify the generated FTS SQL uses "id" DESC (recency_pk), NOT ("id" + 0) DESC
+            const ftsSql = executedSqls.find(s => s.includes('FROM "articles"'));
+            expect(ftsSql).toBeDefined();
+            expect(ftsSql).toContain('ORDER BY "id" DESC');
+            expect(ftsSql).not.toContain('ORDER BY ("id" + 0) DESC');
         });
     });
 });

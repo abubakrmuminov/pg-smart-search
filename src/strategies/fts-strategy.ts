@@ -84,9 +84,11 @@ export class FTSStrategy {
         paramIdx = limitClause.nextIdx;
 
         const idCol = SqlSanitizer.quoteIdentifier(this.config.idColumn || 'id', 'idColumn');
-        const isRecency = options.orderBy === 'recency';
+        const isRecency = options.orderBy === 'recency' || (options.orderBy as string) === 'recency_pk';
         const relevanceExpr = isRecency ? '1.0 as relevance' : `ts_rank(${searchTarget}, ${tsquery}, 32) as relevance`;
-        const orderClause = isRecency ? `(${idCol} + 0) DESC` : 'relevance DESC';
+        const orderClause = (options.orderBy as string) === 'recency_pk'
+            ? `${idCol} DESC`
+            : (isRecency ? `(${idCol} + 0) DESC` : 'relevance DESC');
 
         const sql = `
             SELECT *,
