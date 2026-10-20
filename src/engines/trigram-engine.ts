@@ -91,6 +91,11 @@ export interface TrigramEngineConfig {
      */
     dictionary?: DictionaryConfig;
     /**
+     * Bounded scan depth for recency_pk queries (default: 100000).
+     * Restricts backward index scan to `id > max(id) - recencyScanDepth` to prevent catastrophic B-Tree scans.
+     */
+    recencyScanDepth?: number;
+    /**
      * Whether to fall back to classic trigram fuzzy search across the documents table
      * when both FTS and dictionary correction return 0 results.
      * Default: false (opt-in in v3.0.0 to prevent heavy trigram table scans).
@@ -397,8 +402,8 @@ export class TrigramSearchEngine {
 
         const { query, language = 'en' } = options;
         if (options.abortSignal?.aborted) {
-            const aborted = this.emptyResult(page, limit) as unknown as SearchResult<T>;
-            aborted.metadata = { ...aborted.metadata, aborted: true };
+            const aborted = this.emptyResult(page, limit, 'aborted') as unknown as SearchResult<T>;
+            aborted.metadata = { ...aborted.metadata, aborted: true, path: 'aborted' };
             return aborted;
         }
         const trimmed = (query || '').trim();
@@ -406,7 +411,7 @@ export class TrigramSearchEngine {
         // Validation
         const validation = QueryProcessor.validate(trimmed, this.config.maxQueryLength);
         if (!validation.valid) {
-            return this.emptyResult(page, limit);
+            return this.emptyResult(page, limit, 'invalid_query');
         }
 
         const normalized = QueryProcessor.normalize(trimmed);
@@ -467,12 +472,15 @@ export class TrigramSearchEngine {
                     if (this.config.tier === SearchTier.LITE) {
                         strategyUsed = 'LITE';
                         results = await this.liteStrategy.search<T>(normalized, { ...options, page, limit, abortSignal: sharedSignal });
+                        results.metadata = { ...results.metadata, path: 'lite' };
                     } else if (this.config.tier === SearchTier.ADVANCED) {
                         strategyUsed = 'ADVANCED';
                         results = await this.advancedStrategy.search<T>(normalized, { ...options, page, limit, abortSignal: sharedSignal });
+                        results.metadata = { ...results.metadata, path: 'advanced' };
                     } else if (this.config.tier === SearchTier.VECTOR) {
                         strategyUsed = 'VECTOR';
                         results = await this.vectorStrategy.search<T>(normalized, { ...options, page, limit, abortSignal: sharedSignal });
+                        results.metadata = { ...results.metadata, path: 'vector' };
                     } else {
                         // --- Hybrid Parallel Fast-Track Logic (Zombie Prevention) ---
                         strategyUsed = 'STANDARD+FTS';
@@ -483,8 +491,8 @@ export class TrigramSearchEngine {
                     if (isAbortError(err)) {
                         // (#B11) Tag as aborted so callers can tell "cancelled" apart from a
                         // genuine zero-match result.
-                        const aborted = this.emptyResult(page, limit) as unknown as SearchResult<T>;
-                        aborted.metadata = { ...aborted.metadata, aborted: true };
+                        const aborted = this.emptyResult(page, limit, 'aborted') as unknown as SearchResult<T>;
+                        aborted.metadata = { ...aborted.metadata, aborted: true, path: 'aborted' };
                         return aborted;
                     }
                     this.config.logger?.error('search failed', { error: String(err), tier: this.config.tier });
@@ -865,7 +873,7 @@ export class TrigramSearchEngine {
             if (ftsCorrectedMs !== undefined) finalTimings.fts_corrected_ms = parseFloat(ftsCorrectedMs.toFixed(2));
 
             if (options.abortSignal?.aborted) {
-                results.metadata = { ...results.metadata, aborted: true };
+                results.metadata = { ...results.metadata, aborted: true, path: 'aborted' };
             } else {
                 results.metadata = {
                     ...results.metadata,
@@ -989,7 +997,7 @@ export class TrigramSearchEngine {
         }
 
         if (options.abortSignal?.aborted) {
-            results.metadata = { ...results.metadata, aborted: true };
+            results.metadata = { ...results.metadata, aborted: true, path: 'aborted' };
         } else {
             results.metadata = { ...results.metadata, path };
         }
@@ -1491,8 +1499,8 @@ export class TrigramSearchEngine {
                         timeoutRes.metadata = { ...timeoutRes.metadata, path: 'fuzzy_timeout' };
                         return timeoutRes;
                     }
-                    const abortedRes = this.emptyResult(page, limit) as unknown as SearchResult<T>;
-                    abortedRes.metadata = { ...abortedRes.metadata, aborted: true };
+                    const abortedRes = this.emptyResult(page, limit, 'aborted') as unknown as SearchResult<T>;
+                    abortedRes.metadata = { ...abortedRes.metadata, aborted: true, path: 'aborted' };
                     return abortedRes;
                 }
                 throw err;
@@ -1527,10 +1535,11 @@ export class TrigramSearchEngine {
     }
 
 
-    private emptyResult(page: number, limit: number): SearchResult<never> {
+    private emptyResult(page: number, limit: number, path: string = 'miss'): SearchResult<never> {
         return {
             data: [],
-            pagination: { page, limit, total: 0, totalPages: 0, hasNext: false, hasPrev: false }
+            pagination: { page, limit, total: 0, totalPages: 0, hasNext: false, hasPrev: false },
+            metadata: { path }
         };
     }
 

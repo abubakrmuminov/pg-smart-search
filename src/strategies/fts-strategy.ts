@@ -94,11 +94,46 @@ export class FTSStrategy {
             paramIdx = limitClause.nextIdx;
 
             const idCol = this.quotedIdCol;
-            const isRecency = options.orderBy === 'recency' || (options.orderBy as string) === 'recency_pk';
+            const isRecencyPk = (options.orderBy as string) === 'recency_pk';
+            const isRecency = options.orderBy === 'recency' || isRecencyPk;
             const relevanceExpr = isRecency ? '1.0 as relevance' : `ts_rank(${searchTarget}, ${tsquery}, 32) as relevance`;
-            const orderClause = (options.orderBy as string) === 'recency_pk'
-                ? `${idCol} DESC`
-                : (isRecency ? `(${idCol} + 0) DESC` : 'relevance DESC');
+
+            if (isRecencyPk) {
+                // Bounded backward scan to prevent runaway scans when ndoc_recent is stale
+                const scanDepth = this.config.recencyScanDepth ?? 100000;
+                const boundedWhere = `${where} AND ${idCol} > (SELECT coalesce(max(${idCol}), 0) - ${scanDepth} FROM ${table})`;
+                const boundedSql = `
+                    SELECT *,
+                           ${relevanceExpr}
+                           ${selectExtra}
+                    FROM ${table}
+                    WHERE (${searchTarget}) @@ ${tsquery} ${boundedWhere}
+                    ORDER BY ${idCol} DESC
+                    ${limitClause.clause}
+                `;
+
+                const startDb = Date.now();
+                const rows = await this.adapter.query<Record<string, unknown>>(boundedSql, params as unknown[], { signal: options.abortSignal });
+                this.metrics?.recordDbLatency(Date.now() - startDb);
+
+                // If bounded query found all requested rows (at least limit), we are done
+                if (rows.length >= limit) {
+                    return mapRowsToResult<T>(rows, page, limit);
+                }
+
+                // If fewer rows than limit were found in the recent window (e.g. stale ndoc_recent),
+                // safely fallback to safe GIN bitmap scan via (id + 0) DESC across the full table:
+                this.config.logger?.info('recency_pk bounded scan yielded fewer rows than limit; falling back to GIN bitmap (id + 0) DESC', {
+                    found: rows.length,
+                    limit,
+                });
+                return this.search<T>(normalized, {
+                    ...options,
+                    orderBy: 'recency',
+                });
+            }
+
+            const orderClause = isRecency ? `(${idCol} + 0) DESC` : 'relevance DESC';
 
             const sql = `
                 SELECT *,

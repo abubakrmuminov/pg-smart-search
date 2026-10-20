@@ -308,16 +308,26 @@ async function runConcurrentBenchDuration(
     const cpuTotalMs = (cpuDiff.user + cpuDiff.system) / 1000;
     const cpuMsPerQuery = histogram.count > 0 ? parseFloat((cpuTotalMs / histogram.count).toFixed(3)) : 0;
 
-    const eventLoopDelay = {
-        min: parseFloat((eld.min / 1e6).toFixed(2)),
+    const rawMin = eld.min / 1e6;
+    const rawMean = eld.mean / 1e6;
+    const isValidEld = Number.isFinite(rawMean) && rawMin < 100000;
+    const eventLoopDelay = isValidEld ? {
+        min: parseFloat(rawMin.toFixed(2)),
         p50: parseFloat((eld.percentile(50) / 1e6).toFixed(2)),
         p95: parseFloat((eld.percentile(95) / 1e6).toFixed(2)),
         p99: parseFloat((eld.percentile(99) / 1e6).toFixed(2)),
         max: parseFloat((eld.max / 1e6).toFixed(2)),
-        mean: parseFloat((eld.mean / 1e6).toFixed(2)),
+        mean: parseFloat(rawMean.toFixed(2)),
+    } : {
+        min: 0,
+        p50: 0,
+        p95: 0,
+        p99: 0,
+        max: 0,
+        mean: 0,
     };
 
-    let poolStats: { avgTotal: number; avgIdle: number; avgWaiting: number; maxWaiting: number } | undefined;
+    let poolStats: { avgTotal: number; avgIdle: number; avgWaiting: number; maxWaiting: number; totalConnects?: number } | undefined;
     if (poolSnapshots.length > 0) {
         const avgTotal = poolSnapshots.reduce((a, b) => a + b.total, 0) / poolSnapshots.length;
         const avgIdle = poolSnapshots.reduce((a, b) => a + b.idle, 0) / poolSnapshots.length;
@@ -328,19 +338,51 @@ async function runConcurrentBenchDuration(
             avgIdle: parseFloat(avgIdle.toFixed(1)),
             avgWaiting: parseFloat(avgWaiting.toFixed(1)),
             maxWaiting,
+            totalConnects: adapter?.getPoolStats().totalConnects,
         };
     }
 
     return { histogram, pathHistograms, categoryHistograms, matrix, samples, elapsed, cpuMsPerQuery, eventLoopDelay, poolStats };
 }
 
-function getDockerStats(): string {
-    try {
-        const out = execSync('docker stats pg-bench-db --no-stream --format "CPU: {{.CPUPerc}} | Mem: {{.MemUsage}} ({{.MemPerc}})"', { encoding: 'utf-8', timeout: 3000 });
-        return out.trim();
-    } catch {
-        return 'N/A';
-    }
+interface DockerMetrics {
+    avgCpu: number;
+    peakCpu: number;
+    memUsage: string;
+}
+
+function startDockerStatsMonitor(): () => DockerMetrics {
+    const cpuSamples: number[] = [];
+    let lastMem = 'N/A';
+    let stopped = false;
+
+    const timer = setInterval(() => {
+        if (stopped) return;
+        try {
+            const out = execSync('docker stats pg-bench-db --no-stream --format "{{.CPUPerc}}|{{.MemUsage}}"', {
+                encoding: 'utf-8',
+                timeout: 1500,
+            }).trim();
+            const [cpuStr, memStr] = out.split('|');
+            if (cpuStr) {
+                const cpuVal = parseFloat(cpuStr.replace('%', ''));
+                if (!isNaN(cpuVal)) cpuSamples.push(cpuVal);
+            }
+            if (memStr) lastMem = memStr.trim();
+        } catch {}
+    }, 1500);
+
+    return () => {
+        stopped = true;
+        clearInterval(timer);
+        const avgCpu = cpuSamples.length > 0 ? parseFloat((cpuSamples.reduce((a, b) => a + b, 0) / cpuSamples.length).toFixed(1)) : 0;
+        const peakCpu = cpuSamples.length > 0 ? Math.max(...cpuSamples) : 0;
+        return {
+            avgCpu,
+            peakCpu,
+            memUsage: lastMem,
+        };
+    };
 }
 
 function reportBreakdown(
@@ -616,8 +658,10 @@ async function runRealBench() {
 
             console.log(pc.yellow(`[${new Date().toISOString()}]   • Running ${durationSec}s Cold Strikes...`));
             const stopMonitor = await startStatActivityMonitor(concurrency, statLogPath);
+            const stopDocker = startDockerStatsMonitor();
             const coldRes = await runConcurrentBenchDuration(coldEngine, queries, concurrency, durationSec, adapter, true);
             const dbActivity = await stopMonitor();
+            const dockerMetrics = stopDocker();
 
             if (profilerSession) {
                 await new Promise<void>((resolve) => {
@@ -672,13 +716,12 @@ async function runRealBench() {
             const pathStats = reportBreakdown(coldRes.pathHistograms, coldRes.elapsed);
             const matrix = reportCategoryByPathTable(coldRes.matrix);
             const stageStats = reportStageBreakdown(coldRes.samples);
-            const dockerStats = getDockerStats();
-            console.log(pc.cyan(`    Docker Container Stats: ${dockerStats}`));
+            console.log(pc.cyan(`    Docker Container (during run): avgCPU=${dockerMetrics.avgCpu}%, peakCPU=${dockerMetrics.peakCpu}%, Mem=${dockerMetrics.memUsage}`));
             reportData.cold[concurrency].categories = catStats;
             reportData.cold[concurrency].paths = pathStats;
             reportData.cold[concurrency].matrix = matrix;
             reportData.cold[concurrency].stages = stageStats;
-            reportData.cold[concurrency].docker = dockerStats;
+            reportData.cold[concurrency].docker = dockerMetrics;
 
             // Collect slowest fts_corrected strictly from C=1 Cold and generate EXPLAIN (ANALYZE, BUFFERS) (#Turn17, #Turn19)
             if (concurrency === 1) {

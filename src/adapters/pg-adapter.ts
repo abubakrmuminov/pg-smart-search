@@ -61,6 +61,7 @@ export class PgAdapter implements DatabaseAdapter {
     private pool: Pool;
     private cancelPool: Pool;
     private readonly maxConnections: number;
+    private totalConnects = 0;
 
     constructor(connectionConfig?: PgAdapterConnectionConfig) {
         this.maxConnections = connectionConfig?.max || 20;
@@ -88,6 +89,11 @@ export class PgAdapter implements DatabaseAdapter {
             ...finalConfig,
             max: this.maxConnections,
         });
+        if (typeof this.pool.on === 'function') {
+            this.pool.on('connect', () => {
+                this.totalConnects++;
+            });
+        }
 
         this.cancelPool = new Pool({
             ...finalConfig,
@@ -210,12 +216,13 @@ export class PgAdapter implements DatabaseAdapter {
         }
     }
 
-    getPoolStats(): { total: number; idle: number; waiting: number; max: number } {
+    getPoolStats(): { total: number; idle: number; waiting: number; max: number; totalConnects: number } {
         return {
             total: this.pool.totalCount,
             idle: this.pool.idleCount,
             waiting: this.pool.waitingCount,
             max: this.maxConnections,
+            totalConnects: this.totalConnects,
         };
     }
 

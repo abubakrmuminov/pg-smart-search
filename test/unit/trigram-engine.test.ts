@@ -1382,6 +1382,75 @@ describe('TrigramSearchEngine — path metadata & warmup (#Turn6 & #Turn10)', ()
             engine.clearDictionaryCache();
             expect(engine.dictCache.version).toBe(3);
         });
+
+        it('guarantees metadata.path is always defined across all query outcomes (#v3.0.0 Blocker 3)', async () => {
+            const adapter: DatabaseAdapter = {
+                query: jest.fn().mockResolvedValue([]),
+                execute: jest.fn(),
+                transaction: jest.fn(),
+            };
+            const engine = new TrigramSearchEngine(adapter, BASE_CONFIG);
+
+            // 1. Invalid query (validation failure)
+            const invalidRes = await engine.search({ query: '' });
+            expect(invalidRes.metadata?.path).toBe('invalid_query');
+
+            // 2. Early aborted query
+            const acEarly = new AbortController();
+            acEarly.abort();
+            const earlyAbortedRes = await engine.search({ query: 'valid', abortSignal: acEarly.signal });
+            expect(earlyAbortedRes.metadata?.path).toBe('aborted');
+            expect(earlyAbortedRes.metadata?.aborted).toBe(true);
+
+            // 3. Normal miss (zero rows from db in STANDARD tier)
+            const standardEngine = new TrigramSearchEngine(adapter, {
+                ...BASE_CONFIG,
+                tier: SearchTier.STANDARD,
+            });
+            const missRes = await standardEngine.search({ query: 'nomatch' });
+            expect(missRes.metadata?.path).toBe('miss');
+            expect(missRes.metadata?.path).not.toBe('?');
+        });
+
+        it('bounded recency_pk scan protects against stale ndoc_recent and falls back to (id + 0) DESC (#v3.0.0 Blocker 2)', async () => {
+            const executedQueries: string[] = [];
+            const adapter: DatabaseAdapter = {
+                query: jest.fn().mockImplementation((sql: string) => {
+                    executedQueries.push(sql);
+                    // Bounded query finds 0 rows in recent window
+                    if (sql.includes('coalesce(max')) {
+                        return Promise.resolve([]);
+                    }
+                    // Fallback query finds rows in older history
+                    if (sql.includes('(id + 0) DESC') || sql.includes('("id" + 0) DESC')) {
+                        return Promise.resolve([{ id: 42, title: 'Old Match' }]);
+                    }
+                    return Promise.resolve([]);
+                }),
+                execute: jest.fn(),
+                transaction: jest.fn(),
+            };
+
+            const engine = new TrigramSearchEngine(adapter, {
+                ...BASE_CONFIG,
+                ftsColumn: 'search_vector',
+            });
+
+            const res = await (engine as any).ftsStrategy.search('ancientword', {
+                orderBy: 'recency_pk',
+                limit: 20,
+            });
+
+            // 1. Verify first query was bounded
+            expect(executedQueries.length).toBe(2);
+            expect(executedQueries[0]).toContain('coalesce(max');
+            expect(executedQueries[0]).toContain('ORDER BY "id" DESC');
+
+            // 2. Verify fallback query ran safe GIN bitmap scan
+            expect(executedQueries[1]).toContain('ORDER BY ("id" + 0) DESC');
+            expect(res.data.length).toBe(1);
+            expect((res.data[0] as any).id).toBe(42);
+        });
     });
 });
 

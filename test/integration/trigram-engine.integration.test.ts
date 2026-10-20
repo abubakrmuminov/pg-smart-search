@@ -308,4 +308,35 @@ describe('🚀 Integration: TrigramSearchEngine Live DB', () => {
         expect(result.metadata?.path).toBe('fts_recency');
         expect((result.data[0] as any).name).toBe('Historical Artifact');
     });
+
+    it('bounded recency_pk scan falls back to (id + 0) DESC in < 50ms when target word is absent in recent window (#Turn20 Blocker 2)', async () => {
+        // Insert dummy padding rows to advance max(id) beyond the target row
+        await pool.query(`
+            INSERT INTO test_products (name, description, lang)
+            SELECT 'Padding Item ' || i, 'Just standard dummy padding content without target word', 'en'
+            FROM generate_series(1, 20) i;
+        `);
+
+        // Configure engine with recencyScanDepth: 10 so recent window only covers the padding rows
+        const boundedEngine = new TrigramSearchEngine(new TestPgAdapter(pool), {
+            tableName: 'test_products',
+            searchColumns: ['name', 'description'],
+            tier: SearchTier.STANDARD,
+            ftsColumn: 'search_vector',
+            recencyScanDepth: 10,
+        });
+
+        const start = Date.now();
+        // Target word 'historicfrequent' only exists in older row (id <= max - 10)
+        const result = await (boundedEngine as any).ftsStrategy.search('historicfrequent', {
+            orderBy: 'recency_pk',
+            limit: 20,
+        });
+        const duration = Date.now() - start;
+
+        // Bounded scan stopped at bound and fell back to (id + 0) DESC bitmap scan in < 50ms
+        expect(duration).toBeLessThan(50);
+        expect(result.data.length).toBeGreaterThan(0);
+        expect((result.data[0] as any).name).toBe('Historical Artifact');
+    });
 });

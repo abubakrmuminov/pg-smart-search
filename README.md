@@ -43,10 +43,10 @@ Duration: 30 seconds benchmark + 5 seconds warmup per concurrency level.
 
 | Concurrency | Avg Latency | p50 Latency | p95 Latency | p99 Latency | Hot Throughput  | Queries Executed |
 | :---------- | :---------- | :---------- | :---------- | :---------- | :-------------- | :--------------- |
-| 1 worker    | 0.074 ms    | 0.067 ms    | 0.147 ms    | 0.260 ms    | 12,739 req/s    | 382,159          |
-| 8 workers   | 0.580 ms    | 0.490 ms    | 1.002 ms    | 1.830 ms    | 13,725 req/s    | 411,745          |
-| 32 workers  | 2.412 ms    | 2.015 ms    | 4.394 ms    | 8.453 ms    | 13,251 req/s    | 397,534          |
-| 64 workers  | 5.319 ms    | 4.507 ms    | 9.862 ms    | 15.631 ms   | 12,023 req/s    | 360,693          |
+| 1 worker    | 0.060 ms    | 0.050 ms    | 0.150 ms    | 0.150 ms    | 17,653 req/s    | 529,584          |
+| 8 workers   | 0.440 ms    | 0.350 ms    | 0.750 ms    | 1.150 ms    | 18,203 req/s    | 546,077          |
+| 32 workers  | 1.870 ms    | 1.550 ms    | 3.050 ms    | 4.750 ms    | 17,084 req/s    | 512,508          |
+| 64 workers  | 3.670 ms    | 3.150 ms    | 5.650 ms    | 8.850 ms    | 17,411 req/s    | 522,338          |
 
 \*Raw data, execution plans, and V8 profiles are stored in [`bench/results-3.0.0.json`](./bench/results-3.0.0.json) and [`bench/raw/`](./bench/raw/).
 
@@ -109,18 +109,19 @@ const corrected = await engine.search({
 
 - `'relevance'`: Evaluates `ts_rank` and sorts by `relevance DESC`.
 - `'recency'`: Sorts by `(id + 0) DESC`. By using the expression `(id + 0)`, PostgreSQL is forced to evaluate the GIN index via Bitmap Index Scan and heapsort the top rows, completely eliminating the 10+ second backward primary key index scan trap.
-- `'recency_pk'`: Sorts by `id DESC` (backward index scan on Primary Key). Safe **only** for single ultra-frequent tokens ($ndoc \ge 10{,}000$) without additional filters, where document density exceeds 1% and execution completes in **$0.39\text{ ms}$**.
-- `'auto'` (default): Checks token frequencies in the in-memory metadata cache.
+- `'recency_pk'`: Sorts by `id DESC` within a bounded window `id > (SELECT coalesce(max(id), 0) - recencyScanDepth FROM table)` (default depth: 100,000). If fewer than `limit` rows are returned, it automatically falls back to safe GIN Bitmap scan `(id + 0) DESC`. Safe only for single ultra-frequent tokens ($ndoc \ge 10{,}000$ and $ndoc\_recent \ge 20$) without additional filters, where execution completes in **$0.48 - 0.91\text{ ms}$**.
+- `'auto'` (default): Checks token frequencies and recent density in the in-memory metadata cache.
   - If all tokens are frequent ($ndoc > 3000$) and no selective filters are active, routes to recency.
-  - If the query is a single ultra-frequent token ($ndoc \ge 10{,}000$), routes to `'recency_pk'`.
+  - If the query is a single ultra-frequent token with confirmed recent density ($ndoc \ge 10{,}000$ and $ndoc\_recent \ge 20$), routes to `'recency_pk'`.
+  - If $ndoc \ge 10{,}000$ but $ndoc\_recent < 20$ (e.g. stale stats or archived word), automatically routes to safe GIN Bitmap `(id + 0) DESC`.
   - Otherwise routes to `'relevance'`.
 
 > **Why `frequentNdocThreshold = 3000`?**
 > Empirical EXPLAIN benchmarks on 1M rows show:
 > - At $ndoc < 3000$, `ts_rank` overhead is low ($< 10\text{ ms}$) and relevance ranking provides valuable semantic ordering.
 > - At $ndoc \approx 3000$ (e.g. `japan`, $ndoc = 3001$), `(id + 0) DESC` Bitmap Scan executes in **$8.8\text{ ms}$** vs **$215.4\text{ ms}$** for Backward PK Scan.
-> - At $ndoc \ge 10000$ (e.g. `mine`, $ndoc = 9901$), Backward Scan on PK takes **$1.18\text{ ms}$** vs **$26.7\text{ ms}$** for Bitmap Scan.
-> - At $ndoc \ge 30000$ (e.g. `police`, $ndoc = 33214$), Backward Scan on PK takes **$0.39\text{ ms}$** vs **$60.8\text{ ms}$** for Bitmap Scan.
+> - At $ndoc \ge 10000$ with recent density (e.g. `polic`, $ndoc = 33214$), Bounded Backward Scan on PK takes **$0.62\text{ ms}$** vs **$60.1\text{ ms}$** for Bitmap Scan (a ~96x speedup).
+> - When $ndoc \ge 10000$ but $ndoc\_recent < 20$, the SDK safely routes to `(id + 0) DESC`, executing in **$4 - 52\text{ ms}$** and avoiding the 12.8-second runaway backward scan trap.
 
 ### 4. Zero-Downtime Dictionary & Companion Tables
 
