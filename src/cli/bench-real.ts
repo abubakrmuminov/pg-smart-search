@@ -8,7 +8,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import inspector from 'inspector';
 import { monitorEventLoopDelay } from 'perf_hooks';
-import { execSync } from 'child_process';
+import { spawn } from 'child_process';
 import { Client } from 'pg';
 import { TrigramSearchEngine } from '../engines/trigram-engine';
 import { MemoryCacheProvider } from '../providers/cache-provider';
@@ -32,6 +32,8 @@ async function logPgStatStatements(adapter: PgAdapter, phaseName: string, logPat
                 rows
             FROM pg_stat_statements
             WHERE dbid = (SELECT oid FROM pg_database WHERE datname = 'bench')
+              AND query NOT LIKE '%pg_stat_activity%'
+              AND query NOT LIKE '%pg_stat_statements_reset%'
             ORDER BY total_exec_time DESC
             LIMIT 10
         `, []);
@@ -39,6 +41,8 @@ async function logPgStatStatements(adapter: PgAdapter, phaseName: string, logPat
             SELECT COALESCE(sum(calls), 0)::bigint as total_calls
             FROM pg_stat_statements
             WHERE dbid = (SELECT oid FROM pg_database WHERE datname = 'bench')
+              AND query NOT LIKE '%pg_stat_activity%'
+              AND query NOT LIKE '%pg_stat_statements_reset%'
         `, []);
         const totalCalls = Number(totalCallsRes[0]?.total_calls ?? 0);
 
@@ -80,37 +84,61 @@ export interface Sample {
  * in constant memory (< 200 KB per instance), completely eliminating memory bloat (#Turn19).
  */
 export class LatencyHistogram {
-    private readonly buckets = new Int32Array(50001);
-    private readonly bucketSize = 0.1;
+    // Two-scale high-precision histogram:
+    // Range 0..5.0 ms: 1000 buckets of 0.005 ms (5 microseconds)
+    // Range 5.0..5000.0 ms: 49950 buckets of 0.1 ms (100 microseconds)
+    private static readonly SUB_SPLIT = 5.0;
+    private static readonly SUB_STEP = 0.005;
+    private static readonly SUB_BUCKETS = 1000;
+    private static readonly MAIN_STEP = 0.1;
+    private static readonly TOTAL_BUCKETS = 50950;
+
+    private readonly buckets = new Int32Array(50950);
     public count = 0;
     public sum = 0;
     public min = Infinity;
     public max = 0;
+    public overflowCount = 0;
 
     record(ms: number): void {
         this.count++;
         this.sum += ms;
         if (ms < this.min) this.min = ms;
         if (ms > this.max) this.max = ms;
-        const idx = Math.min(50000, Math.max(0, Math.floor(ms / this.bucketSize)));
-        this.buckets[idx]++;
+
+        if (ms < 0) {
+            this.buckets[0]++;
+        } else if (ms < LatencyHistogram.SUB_SPLIT) {
+            const idx = Math.floor(ms / LatencyHistogram.SUB_STEP);
+            this.buckets[Math.min(idx, LatencyHistogram.SUB_BUCKETS - 1)]++;
+        } else if (ms < 5000.0) {
+            const idx = LatencyHistogram.SUB_BUCKETS + Math.floor((ms - LatencyHistogram.SUB_SPLIT) / LatencyHistogram.MAIN_STEP);
+            this.buckets[Math.min(idx, LatencyHistogram.TOTAL_BUCKETS - 1)]++;
+        } else {
+            this.overflowCount++;
+        }
     }
 
     percentile(p: number): number {
         if (this.count === 0) return 0;
         const rank = Math.ceil((p / 100) * this.count);
         let accumulated = 0;
-        for (let i = 0; i <= 50000; i++) {
+        for (let i = 0; i < LatencyHistogram.TOTAL_BUCKETS; i++) {
             accumulated += this.buckets[i];
             if (accumulated >= rank) {
-                return parseFloat(((i + 0.5) * this.bucketSize).toFixed(2));
+                if (i < LatencyHistogram.SUB_BUCKETS) {
+                    return parseFloat(((i + 0.5) * LatencyHistogram.SUB_STEP).toFixed(3));
+                } else {
+                    const offset = i - LatencyHistogram.SUB_BUCKETS;
+                    return parseFloat((LatencyHistogram.SUB_SPLIT + (offset + 0.5) * LatencyHistogram.MAIN_STEP).toFixed(2));
+                }
             }
         }
-        return parseFloat((this.max).toFixed(2));
+        return parseFloat(this.max.toFixed(3));
     }
 
     get mean(): number {
-        return this.count > 0 ? parseFloat((this.sum / this.count).toFixed(2)) : 0;
+        return this.count > 0 ? parseFloat((this.sum / this.count).toFixed(3)) : 0;
     }
 }
 
@@ -208,6 +236,7 @@ export interface BenchPhaseResult {
     cpuMsPerQuery: number;
     eventLoopDelay: { min: number; p50: number; p95: number; p99: number; max: number; mean: number };
     poolStats?: { avgTotal: number; avgIdle: number; avgWaiting: number; maxWaiting: number };
+    dedupHits: number;
 }
 
 // Concurrent duration-based benchmark execution tracking histogram, CPU usage, event loop delay, and pool stats
@@ -220,8 +249,9 @@ async function runConcurrentBenchDuration(
     skipTotalCount = true,
     language = 'en',
 ): Promise<BenchPhaseResult> {
-    const eld = monitorEventLoopDelay({ resolution: 10 });
+    const eld = monitorEventLoopDelay({ resolution: 1 });
     eld.enable();
+    engine.metrics.resetDedupHits();
     const cpuStart = process.cpuUsage();
     const t0 = performance.now();
     const endTime = t0 + durationSeconds * 1000;
@@ -342,7 +372,8 @@ async function runConcurrentBenchDuration(
         };
     }
 
-    return { histogram, pathHistograms, categoryHistograms, matrix, samples, elapsed, cpuMsPerQuery, eventLoopDelay, poolStats };
+    const dedupHits = engine.metrics.getDedupHits();
+    return { histogram, pathHistograms, categoryHistograms, matrix, samples, elapsed, cpuMsPerQuery, eventLoopDelay, poolStats, dedupHits };
 }
 
 interface DockerMetrics {
@@ -354,27 +385,40 @@ interface DockerMetrics {
 function startDockerStatsMonitor(): () => DockerMetrics {
     const cpuSamples: number[] = [];
     let lastMem = 'N/A';
-    let stopped = false;
+    let buffer = '';
 
-    const timer = setInterval(() => {
-        if (stopped) return;
-        try {
-            const out = execSync('docker stats pg-bench-db --no-stream --format "{{.CPUPerc}}|{{.MemUsage}}"', {
-                encoding: 'utf-8',
-                timeout: 1500,
-            }).trim();
-            const [cpuStr, memStr] = out.split('|');
-            if (cpuStr) {
-                const cpuVal = parseFloat(cpuStr.replace('%', ''));
-                if (!isNaN(cpuVal)) cpuSamples.push(cpuVal);
-            }
-            if (memStr) lastMem = memStr.trim();
-        } catch {}
-    }, 1500);
+    const child = spawn('docker', ['stats', 'pg-bench-db', '--format', '{{json .}}'], {
+        stdio: ['ignore', 'pipe', 'ignore'],
+    });
+
+    child.stdout.on('data', (chunk: Buffer) => {
+        buffer += chunk.toString('utf-8');
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+        for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed) continue;
+            try {
+                const parsed = JSON.parse(trimmed);
+                if (parsed.CPUPerc) {
+                    const cpuVal = parseFloat(String(parsed.CPUPerc).replace('%', ''));
+                    if (!isNaN(cpuVal)) cpuSamples.push(cpuVal);
+                }
+                if (parsed.MemUsage) {
+                    lastMem = String(parsed.MemUsage).trim();
+                }
+            } catch {}
+        }
+    });
+
+    child.on('error', () => {
+        // Ignore docker execution errors
+    });
 
     return () => {
-        stopped = true;
-        clearInterval(timer);
+        try {
+            child.kill();
+        } catch {}
         const avgCpu = cpuSamples.length > 0 ? parseFloat((cpuSamples.reduce((a, b) => a + b, 0) / cpuSamples.length).toFixed(1)) : 0;
         const peakCpu = cpuSamples.length > 0 ? Math.max(...cpuSamples) : 0;
         return {
@@ -700,13 +744,14 @@ async function runRealBench() {
                 eventLoopDelay: coldRes.eventLoopDelay,
                 poolStats: coldRes.poolStats,
                 dbActivity,
+                dedupHits: coldRes.dedupHits,
                 totalSqlCalls: topStatements.totalCalls,
                 sqlCallsPerSearch: sqlRatio,
                 pgStatStatements: topStatements.rows,
             };
 
             console.log(pc.dim(`    Cold Avg: ${coldAvg.toFixed(2)}ms | p50: ${coldP50.toFixed(2)}ms | p95: ${coldP95.toFixed(2)}ms | p99: ${coldP99.toFixed(2)}ms | Throughput: ${coldThroughput} req/sec (${coldRes.histogram.count} queries)`));
-            console.log(pc.cyan(`    Node CPU: ${coldRes.cpuMsPerQuery.toFixed(3)} ms/query | Total SQL: ${topStatements.totalCalls} (${sqlRatio} / search) | EventLoopDelay p50: ${coldRes.eventLoopDelay.p50}ms, p99: ${coldRes.eventLoopDelay.p99}ms, max: ${coldRes.eventLoopDelay.max}ms`));
+            console.log(pc.cyan(`    Node CPU: ${coldRes.cpuMsPerQuery.toFixed(3)} ms/query | Total SQL: ${topStatements.totalCalls} (${sqlRatio} / search) | Dedup Hits: ${coldRes.dedupHits} | EventLoopDelay p50: ${coldRes.eventLoopDelay.p50}ms, p99: ${coldRes.eventLoopDelay.p99}ms, max: ${coldRes.eventLoopDelay.max}ms`));
             if (coldRes.poolStats) {
                 console.log(pc.cyan(`    Pool: total=${coldRes.poolStats.avgTotal}, idle=${coldRes.poolStats.avgIdle}, waiting=${coldRes.poolStats.avgWaiting} (max=${coldRes.poolStats.maxWaiting}) | DB active backends: avg=${dbActivity.avgActiveBackends}, max=${dbActivity.maxActiveBackends}`));
             }
@@ -811,7 +856,6 @@ async function runRealBench() {
                     p99: parseFloat(hotP99.toFixed(3)),
                     throughput: hotThroughput,
                     cpuMsPerQuery: hotRes.cpuMsPerQuery,
-                    eventLoopDelay: hotRes.eventLoopDelay,
                     paths: hotPathStats,
                 };
 
@@ -865,9 +909,14 @@ async function runRealBench() {
         // Save to results json (v3.0.0)
         const benchDir = path.resolve(__dirname, '../../bench');
         await fs.mkdir(benchDir, { recursive: true });
-        const filePath = path.join(benchDir, 'results-3.0.0.json');
+        const outFileName = process.env.BENCH_OUT_FILE || 'results-3.0.0.json';
+        const filePath = path.resolve(benchDir, outFileName);
+        await fs.mkdir(path.dirname(filePath), { recursive: true });
         await fs.writeFile(filePath, JSON.stringify(reportData, null, 2));
         console.log(pc.green(`\n✅ Saved benchmark report to: ${pc.bold(filePath)}`));
+        if (outFileName !== 'results-3.0.0.json') {
+            await fs.writeFile(path.join(benchDir, 'results-3.0.0.json'), JSON.stringify(reportData, null, 2));
+        }
 
     } catch (err: any) {
         console.error(pc.red('\n❌ Benchmark failed:'), err?.message || err);

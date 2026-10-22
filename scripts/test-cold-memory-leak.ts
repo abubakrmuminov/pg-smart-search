@@ -103,8 +103,8 @@ async function main() {
             idx += CONCURRENCY;
 
             const elapsedSec = Math.floor((performance.now() - startTime) / 1000);
-            if (elapsedSec >= nextSampleSec) {
-                recordMemory(elapsedSec);
+            if (elapsedSec >= nextSampleSec && nextSampleSec < DURATION_SEC) {
+                recordMemory(nextSampleSec);
                 nextSampleSec += SAMPLE_INTERVAL_SEC;
             }
         }
