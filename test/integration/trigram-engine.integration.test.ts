@@ -339,4 +339,52 @@ describe('🚀 Integration: TrigramSearchEngine Live DB', () => {
         expect(result.data.length).toBeGreaterThan(0);
         expect((result.data[0] as any).name).toBe('Historical Artifact');
     });
+
+    it('bounded recency_pk scan on 100,000 padded rows handles page: 2 pagination (offset: 20, limit: 20) with fallback correctly', async () => {
+        // 1. Insert 25 rows with unique marker
+        await pool.query(`
+            INSERT INTO test_products (name, description, lang)
+            SELECT 'Target Multipage ' || i, 'Special targetmultipage pagination marker item ' || i, 'en'
+            FROM generate_series(1, 25) i;
+        `);
+
+        // 2. Insert 100,000 padding rows to push target rows outside the recency scan depth
+        await pool.query(`
+            INSERT INTO test_products (name, description, lang)
+            SELECT 'Bulk Padding ' || i, 'Bulk description padding without marker', 'en'
+            FROM generate_series(1, 100000) i;
+        `);
+
+        try {
+            // Configure engine with recencyScanDepth: 50,000 (target rows are 100,000 rows behind)
+            const boundedEngine = new TrigramSearchEngine(new TestPgAdapter(pool), {
+                tableName: 'test_products',
+                searchColumns: ['name', 'description'],
+                tier: SearchTier.STANDARD,
+                ftsColumn: 'search_vector',
+                recencyScanDepth: 50000,
+            });
+
+            // Page 2 with limit 20 -> offset: 20
+            const result = await (boundedEngine as any).ftsStrategy.search('targetmultipage', {
+                orderBy: 'recency_pk',
+                page: 2,
+                limit: 20,
+            });
+
+            // Out of 25 total target rows, page 2 has remaining 5 rows
+            expect(result.data.length).toBe(5);
+            expect(result.pagination.page).toBe(2);
+            expect(result.pagination.limit).toBe(20);
+            expect(result.pagination.hasNext).toBe(false);
+            expect(result.metadata?.path).toBe('fts_recency');
+            expect(result.metadata?.fallbackFromPk).toBe(true);
+            for (const item of result.data) {
+                expect((item as any).description).toContain('targetmultipage');
+            }
+        } finally {
+            // Cleanup 100k padding rows
+            await pool.query(`DELETE FROM test_products WHERE name LIKE 'Bulk Padding %' OR name LIKE 'Target Multipage %';`);
+        }
+    }, 45000);
 });

@@ -16,7 +16,7 @@ function getProcessId(client: PoolClient): number | undefined {
 
 const STARTUP_SETTINGS: Record<string, string> = {
     'pg_trgm.word_similarity_threshold': String(ThresholdCalculator.MIN_THRESHOLD),
-    'pg_trgm.similarity_threshold': '0.3',
+    'pg_trgm.similarity_threshold': '0.2',
 };
 
 /** Session-level GUC values currently applied on each pooled connection. */
@@ -82,7 +82,7 @@ export class PgAdapter implements DatabaseAdapter {
             // themselves via a bind-parameter re-check; this GUC only needs to stay wide
             // enough that the `<%` operator's index pre-filter never excludes candidates
             // a stricter dynamic threshold would otherwise want to see.
-            options: `-c pg_trgm.word_similarity_threshold=${ThresholdCalculator.MIN_THRESHOLD} -c pg_trgm.similarity_threshold=0.3`,
+            options: `-c pg_trgm.word_similarity_threshold=${ThresholdCalculator.MIN_THRESHOLD} -c pg_trgm.similarity_threshold=0.2`,
         };
 
         this.pool = new Pool({

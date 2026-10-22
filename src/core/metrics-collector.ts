@@ -10,6 +10,7 @@ export class MetricsCollector {
     private totalSearches = 0;
     private cacheHits = 0;
     private cacheMisses = 0;
+    private dedupHits = 0;
     private providerErrors = 0;
     private searchErrors = 0;
     private strategyUsage: Record<string, number> = {};
@@ -33,6 +34,19 @@ export class MetricsCollector {
     /** Record cache miss */
     recordCacheMiss() {
         this.cacheMisses++;
+    }
+
+    /** Record in-flight request deduplication hit */
+    recordDedupHit() {
+        this.dedupHits++;
+    }
+
+    getDedupHits(): number {
+        return this.dedupHits;
+    }
+
+    resetDedupHits(): void {
+        this.dedupHits = 0;
     }
 
     /** Record database query latency — O(1) via ring buffer */
@@ -84,6 +98,7 @@ export class MetricsCollector {
             totalSearches: this.totalSearches,
             cacheHits: this.cacheHits,
             cacheMisses: this.cacheMisses,
+            dedupHits: this.dedupHits,
             dbLatencies: latencies,
             providerErrors: this.providerErrors,
             searchErrors: this.searchErrors,
@@ -100,6 +115,7 @@ export class MetricsCollector {
         this.totalSearches = 0;
         this.cacheHits = 0;
         this.cacheMisses = 0;
+        this.dedupHits = 0;
         this.providerErrors = 0;
         this.searchErrors = 0;
         this.strategyUsage = {};

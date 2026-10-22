@@ -489,11 +489,14 @@ export class TrigramSearchEngine {
                     this.metrics.recordSearch(strategyUsed);
                 } catch (err: unknown) {
                     if (isAbortError(err)) {
-                        // (#B11) Tag as aborted so callers can tell "cancelled" apart from a
-                        // genuine zero-match result.
-                        const aborted = this.emptyResult(page, limit, 'aborted') as unknown as SearchResult<T>;
-                        aborted.metadata = { ...aborted.metadata, aborted: true, path: 'aborted' };
-                        return aborted;
+                        // Tag as aborted ONLY if the caller explicitly provided an AbortSignal that was aborted
+                        if (options.abortSignal?.aborted) {
+                            const aborted = this.emptyResult(page, limit, 'aborted') as unknown as SearchResult<T>;
+                            aborted.metadata = { ...aborted.metadata, aborted: true, path: 'aborted' };
+                            return aborted;
+                        }
+                        // Internal cancellation (zombie branch or statement timeout) without caller cancellation:
+                        return this.emptyResult(page, limit, 'miss') as unknown as SearchResult<T>;
                     }
                     this.config.logger?.error('search failed', { error: String(err), tier: this.config.tier });
                     // (#B9) recordProviderError is specifically for the VECTOR tier's external
@@ -555,6 +558,12 @@ export class TrigramSearchEngine {
                     }
                 }
 
+                // Invariant: Never return path: 'aborted' if caller did not supply an aborted signal
+                if (results.metadata?.path === 'aborted' && !options.abortSignal?.aborted) {
+                    results.metadata.path = 'miss';
+                    delete results.metadata.aborted;
+                }
+
                 return results;
             })();
 
@@ -570,6 +579,7 @@ export class TrigramSearchEngine {
                 }
             }).catch(() => {});
         } else {
+            this.metrics.recordDedupHit();
             entry.attachSubscriber(options.abortSignal);
         }
 
@@ -723,7 +733,7 @@ export class TrigramSearchEngine {
                 orderBy: effectiveOrderBy,
             });
             const ftsFirstMs = performance.now() - tFtsStart;
-            path = (effectiveOrderBy === 'recency' || effectiveOrderBy === 'recency_pk') ? 'fts_recency' : 'fts_relevance';
+            path = (results.metadata?.path as string) || (effectiveOrderBy === 'recency_pk' ? 'fts_recency_pk' : (effectiveOrderBy === 'recency' ? 'fts_recency' : 'fts_relevance'));
 
             let ilikeMs: number | undefined;
             let dictLookupMs: number | undefined;
@@ -750,6 +760,9 @@ export class TrigramSearchEngine {
                         correctedController.abort(STATIC_ABORT_REASON);
                     }
                     return res;
+                }).catch(err => {
+                    if (isAbortError(err)) return null;
+                    throw err;
                 });
 
                 // 2. Launch Dictionary lookup in parallel
@@ -757,15 +770,20 @@ export class TrigramSearchEngine {
                 let correctedFrom = normalized;
 
                 const dictPromise = (async () => {
-                    dictOutcome = await this.lookupDictionaryCorrection(normalized, options);
-                    if (!dictOutcome && layoutQuery) {
-                        dictOutcome = await this.lookupDictionaryCorrection(layoutQuery, options);
-                        if (dictOutcome) correctedFrom = layoutQuery;
+                    try {
+                        dictOutcome = await this.lookupDictionaryCorrection(normalized, options);
+                        if (!dictOutcome && layoutQuery) {
+                            dictOutcome = await this.lookupDictionaryCorrection(layoutQuery, options);
+                            if (dictOutcome) correctedFrom = layoutQuery;
+                        }
+                        if (dictOutcome) {
+                            dictLookupMs = dictOutcome.dictLookupMs;
+                        }
+                        return dictOutcome;
+                    } catch (err) {
+                        if (isAbortError(err)) return null;
+                        throw err;
                     }
-                    if (dictOutcome) {
-                        dictLookupMs = dictOutcome.dictLookupMs;
-                    }
-                    return dictOutcome;
                 })();
 
                 // 3. Chain fts_corrected immediately after dictionary lookup resolves
@@ -1195,13 +1213,12 @@ export class TrigramSearchEngine {
                         const ginRows = await this.adapter.query<{ word: string; ndoc: number; sim: number }>(
                             `SELECT word, ndoc, similarity(word, $1) as sim
                              FROM ${dictTable}
-                             WHERE word % $1 AND abs(length(word) - length($1)) <= 2 AND ndoc >= $2
+                             WHERE word % $1 AND similarity(word, $1) >= $3 AND abs(length(word) - length($1)) <= 2 AND ndoc >= $2
                              ORDER BY similarity(word, $1) DESC
                              LIMIT 30`,
-                            [tok, minNdoc],
+                            [tok, minNdoc, threshold],
                             {
                                 signal: options.abortSignal,
-                                settings: { 'pg_trgm.similarity_threshold': String(threshold) },
                             },
                         );
 
@@ -1306,13 +1323,12 @@ export class TrigramSearchEngine {
                     const ginRows = await this.adapter.query<{ word: string; ndoc: number; sim: number }>(
                         `SELECT word, ndoc, similarity(word, $1) as sim
                          FROM ${dictTable}
-                         WHERE word % $1 AND abs(length(word) - length($1)) <= 2 AND ndoc >= $2
+                         WHERE word % $1 AND similarity(word, $1) >= $3 AND abs(length(word) - length($1)) <= 2 AND ndoc >= $2
                          ORDER BY similarity(word, $1) DESC
                          LIMIT 30`,
-                        [tok, minNdoc],
+                        [tok, minNdoc, threshold],
                         {
                             signal: options.abortSignal,
-                            settings: { 'pg_trgm.similarity_threshold': String(threshold) },
                         },
                     );
 
@@ -1499,9 +1515,12 @@ export class TrigramSearchEngine {
                         timeoutRes.metadata = { ...timeoutRes.metadata, path: 'fuzzy_timeout' };
                         return timeoutRes;
                     }
-                    const abortedRes = this.emptyResult(page, limit, 'aborted') as unknown as SearchResult<T>;
-                    abortedRes.metadata = { ...abortedRes.metadata, aborted: true, path: 'aborted' };
-                    return abortedRes;
+                    if (options.abortSignal?.aborted) {
+                        const abortedRes = this.emptyResult(page, limit, 'aborted') as unknown as SearchResult<T>;
+                        abortedRes.metadata = { ...abortedRes.metadata, aborted: true, path: 'aborted' };
+                        return abortedRes;
+                    }
+                    return this.emptyResult(page, limit, 'miss') as unknown as SearchResult<T>;
                 }
                 throw err;
             } finally {

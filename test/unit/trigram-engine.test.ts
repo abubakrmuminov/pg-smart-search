@@ -1451,6 +1451,35 @@ describe('TrigramSearchEngine — path metadata & warmup (#Turn6 & #Turn10)', ()
             expect(res.data.length).toBe(1);
             expect((res.data[0] as any).id).toBe(42);
         });
+
+        it('1,000 concurrent search() calls without abortSignal NEVER return path: aborted (#v3.0.0 Invariant)', async () => {
+            const mockAdapter: DatabaseAdapter = {
+                query: jest.fn().mockImplementation(async (sql: string) => {
+                    await new Promise(r => setTimeout(r, Math.random() * 5));
+                    if (sql.includes('hadiths_lexemes') || sql.includes('hadiths_words')) {
+                        return [{ word: 'test', ndoc: 50, ndoc_recent: 10, sim: 0.9 }];
+                    }
+                    return [{ id: 1, title: 'Result 1' }];
+                }),
+                execute: jest.fn().mockResolvedValue(undefined),
+                transaction: jest.fn(),
+            };
+
+            const testEngine = new TrigramSearchEngine(mockAdapter, {
+                ...BASE_CONFIG,
+                ftsColumn: 'fts_col',
+                tier: SearchTier.STANDARD,
+            });
+
+            const queries = Array.from({ length: 1000 }, (_, i) => `query_${i % 25}`);
+            const results = await Promise.all(
+                queries.map(q => testEngine.search({ query: q }))
+            );
+
+            expect(results.length).toBe(1000);
+            const abortedResults = results.filter(r => r.metadata?.path === 'aborted' || r.metadata?.aborted);
+            expect(abortedResults.length).toBe(0);
+        });
     });
 });
 

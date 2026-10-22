@@ -118,7 +118,9 @@ export class FTSStrategy {
 
                 // If bounded query found all requested rows (at least limit), we are done
                 if (rows.length >= limit) {
-                    return mapRowsToResult<T>(rows, page, limit);
+                    const result = mapRowsToResult<T>(rows, page, limit);
+                    result.metadata = { ...result.metadata, path: 'fts_recency_pk' };
+                    return result;
                 }
 
                 // If fewer rows than limit were found in the recent window (e.g. stale ndoc_recent),
@@ -127,10 +129,12 @@ export class FTSStrategy {
                     found: rows.length,
                     limit,
                 });
-                return this.search<T>(normalized, {
+                const fallbackResult = await this.search<T>(normalized, {
                     ...options,
                     orderBy: 'recency',
                 });
+                fallbackResult.metadata = { ...fallbackResult.metadata, path: 'fts_recency', fallbackFromPk: true };
+                return fallbackResult;
             }
 
             const orderClause = isRecency ? `(${idCol} + 0) DESC` : 'relevance DESC';
