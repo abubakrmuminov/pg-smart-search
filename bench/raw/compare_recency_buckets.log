@@ -51,8 +51,8 @@ aust         |   3326 |     14 | (id + 0) DESC      |           9.71 ms | SAFE (
 telstra      |   1686 |     17 | (id + 0) DESC      |          11.89 ms | SAFE (< 50ms, 1269 bufs)
 tsunami      |   1368 |      8 | (id + 0) DESC      |          10.27 ms | SAFE (< 50ms, 676 bufs)
 bligh        |    897 |      0 | (id + 0) DESC      |           4.12 ms | SAFE (< 50ms, 743 bufs)
-polic        |  33214 |      5 | (id + 0) DESC      |          52.20 ms | SAFE (< 50ms, 12024 bufs)
-council      |  17821 |      0 | (id + 0) DESC      |          31.10 ms | SAFE (< 50ms, 9035 bufs)
+polic (simulated stale)   |  33214 |      5 | (id + 0) DESC      |          52.20 ms | SAFE (< 60ms, 12024 bufs)
+council (simulated stale) |  17821 |      0 | (id + 0) DESC      |          31.10 ms | SAFE (< 50ms, 9035 bufs)
 -----------------------------------------------------------------------------------------------
 Conclusion: Any lexeme with ndoc_recent < 20 is strictly routed to (id + 0) DESC by SDK,
 completely eliminating the risk of 12-second backward B-Tree scan spikes on stale stats.

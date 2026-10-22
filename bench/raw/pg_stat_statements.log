@@ -1,57 +1,51 @@
 === pg_stat_statements Log ===
-Started: 2026-10-20T02:56:16.023Z
+Started: 2026-10-22T07:26:31.738Z
 
 
-[2026-10-20T02:56:56.114Z] === Top 10 pg_stat_statements (Cold C=1) [Total SQL calls: 335] ===
+[2026-10-22T07:27:06.814Z] === Top 10 pg_stat_statements (Cold C=1) [Total SQL calls: 15982] ===
 Query                                                Calls   Total(ms)    Mean(ms)      Rows
 --------------------------------------------------------------------------------------------
-SELECT * FROM "hadiths" WHERE ("text" ILIKE $4 |        58      589.79       10.17       361
-SELECT *, ts_rank("search_vector", websearch_to_       108      199.43        1.85       935
-SELECT *, $4 as relevance FROM "hadiths" WHERE (         4       89.47       22.37        84
-SELECT DISTINCT word, ndoc FROM "hadiths_words_d        58       79.27        1.37       120
-SELECT word, ndoc, similarity(word, $1) as sim F        31       49.77        1.61        37
-SELECT q.tok, q.lex, COALESCE(l.ndoc, $3)::int a        24       26.56        1.11        24
-SELECT COALESCE(state, $1) as state, COALESCE(wa        27       16.93        0.63        48
-SELECT word, ndoc FROM "hadiths_words" WHERE wor        15        7.02        0.47         0
-SELECT pg_stat_statements_reset()                        1        3.58        3.58         1
-SELECT set_config($1, $2, $3)                            6        0.31        0.05         6
+SELECT * FROM "hadiths" WHERE ("text" ILIKE $4 |      3496     5325.95        1.52     21925
+SELECT *, ts_rank("search_vector", websearch_to_      6692     4030.01        0.60     61424
+SELECT *, $4 as relevance FROM "hadiths" WHERE (       166     1465.36        8.83      3486
+SELECT DISTINCT word, ndoc FROM "hadiths_words_d      3496      367.01        0.10      8437
+SELECT word, ndoc, similarity(word, $1) as sim F      1553      360.81        0.23      2887
+SELECT *, $4 as relevance FROM "hadiths" WHERE (        76       23.27        0.31      1596
+SELECT pg_cancel_backend($1)                           490       17.12        0.03       490
+SELECT q.tok, q.lex, COALESCE(l.ndoc, $3)::int a        12        1.94        0.16        12
 
-[2026-10-20T02:58:21.348Z] === Top 10 pg_stat_statements (Cold C=8) [Total SQL calls: 2871] ===
+[2026-10-22T07:28:26.414Z] === Top 10 pg_stat_statements (Cold C=8) [Total SQL calls: 72975] ===
 Query                                                Calls   Total(ms)    Mean(ms)      Rows
 --------------------------------------------------------------------------------------------
-SELECT * FROM "hadiths" WHERE ("text" ILIKE $4 |       621     4931.02        7.94      3710
-SELECT *, ts_rank("search_vector", websearch_to_      1159     1711.25        1.48     10097
-SELECT *, $4 as relevance FROM "hadiths" WHERE (        60     1482.59       24.71      1260
-SELECT word, ndoc, similarity(word, $1) as sim F       279      184.98        0.66       431
-SELECT DISTINCT word, ndoc FROM "hadiths_words_d       621      131.37        0.21      1404
-SELECT COALESCE(state, $1) as state, COALESCE(wa        28       21.95        0.78        56
-SELECT pg_stat_statements_reset()                        1       11.36       11.36         1
-SELECT pg_cancel_backend($1)                            68        4.66        0.07        68
-SELECT set_config($1, $2, $3)                           32        1.07        0.03        32
-SELECT q.tok, q.lex, COALESCE(l.ndoc, $3)::int a         1        0.40        0.40         1
+SELECT * FROM "hadiths" WHERE ("text" ILIKE $4 |     15926    41258.57        2.59     99666
+SELECT *, ts_rank("search_vector", websearch_to_     30633    32749.25        1.07    282267
+SELECT *, $4 as relevance FROM "hadiths" WHERE (       754    13472.08       17.87     15834
+SELECT word, ndoc, similarity(word, $1) as sim F      7063     2525.83        0.36     13063
+SELECT DISTINCT word, ndoc FROM "hadiths_words_d     15926     2022.86        0.13     38450
+SELECT *, $4 as relevance FROM "hadiths" WHERE (       348      186.63        0.54      7308
+SELECT pg_cancel_backend($1)                          2323      133.27        0.06      2323
+SELECT q.tok, q.lex, COALESCE(l.ndoc, $3)::int a         1        0.20        0.20         1
 
-[2026-10-20T02:59:46.242Z] === Top 10 pg_stat_statements (Cold C=32) [Total SQL calls: 4003] ===
+[2026-10-22T07:29:46.007Z] === Top 10 pg_stat_statements (Cold C=32) [Total SQL calls: 79431] ===
 Query                                                Calls   Total(ms)    Mean(ms)      Rows
 --------------------------------------------------------------------------------------------
-SELECT * FROM "hadiths" WHERE ("text" ILIKE $4 |       867    18370.50       21.19      5185
-SELECT *, ts_rank("search_vector", websearch_to_      1603     7360.74        4.59     13787
-SELECT *, $4 as relevance FROM "hadiths" WHERE (        85     6055.79       71.24      1785
-SELECT DISTINCT word, ndoc FROM "hadiths_words_d       868      779.65        0.90      1969
-SELECT word, ndoc, similarity(word, $1) as sim F       385      667.03        1.73       621
-SELECT COALESCE(state, $1) as state, COALESCE(wa        28       74.83        2.67        76
-SELECT pg_cancel_backend($1)                           120       11.37        0.09       120
-SELECT set_config($1, $2, $3)                           45        9.20        0.20        45
-SELECT pg_stat_statements_reset()                        1        0.57        0.57         1
+SELECT * FROM "hadiths" WHERE ("text" ILIKE $4 |     17257    57231.39        3.32    107899
+SELECT *, ts_rank("search_vector", websearch_to_     32773    44701.53        1.36    297704
+SELECT *, $4 as relevance FROM "hadiths" WHERE (       820    18259.68       22.27     17220
+SELECT word, ndoc, similarity(word, $1) as sim F      7660     3334.08        0.44     14177
+SELECT DISTINCT word, ndoc FROM "hadiths_words_d     17257     2676.47        0.16     41608
+SELECT *, $4 as relevance FROM "hadiths" WHERE (       368      262.46        0.71      7728
+SELECT pg_cancel_backend($1)                          3292      258.85        0.08      3292
+SELECT q.tok, q.lex, COALESCE(l.ndoc, $3)::int a         3        1.59        0.53         3
 
-[2026-10-20T03:01:13.460Z] === Top 10 pg_stat_statements (Cold C=64) [Total SQL calls: 4542] ===
+[2026-10-22T07:31:05.907Z] === Top 10 pg_stat_statements (Cold C=64) [Total SQL calls: 86057] ===
 Query                                                Calls   Total(ms)    Mean(ms)      Rows
 --------------------------------------------------------------------------------------------
-SELECT * FROM "hadiths" WHERE ("text" ILIKE $4 |       981    17692.78       18.04      5862
-SELECT *, ts_rank("search_vector", websearch_to_      1795     6534.12        3.64     15210
-SELECT *, $4 as relevance FROM "hadiths" WHERE (        99     6341.00       64.05      2079
-SELECT word, ndoc, similarity(word, $1) as sim F       435      610.92        1.40       675
-SELECT DISTINCT word, ndoc FROM "hadiths_words_d       983      501.23        0.51      2243
-SELECT COALESCE(state, $1) as state, COALESCE(wa        27      135.17        5.01        70
-SELECT pg_cancel_backend($1)                           165       59.83        0.36       165
-SELECT set_config($1, $2, $3)                           55       57.11        1.04        55
-SELECT pg_stat_statements_reset()                        1        1.81        1.81         1
+SELECT * FROM "hadiths" WHERE ("text" ILIKE $4 |     18758    60681.37        3.23    117403
+SELECT *, ts_rank("search_vector", websearch_to_     35391    46632.36        1.32    319273
+SELECT *, $4 as relevance FROM "hadiths" WHERE (       900    20436.78       22.71     18900
+SELECT word, ndoc, similarity(word, $1) as sim F      8322     3616.43        0.43     15430
+SELECT DISTINCT word, ndoc FROM "hadiths_words_d     18758     2662.46        0.14     45242
+SELECT *, $4 as relevance FROM "hadiths" WHERE (       406      317.54        0.78      8526
+SELECT pg_cancel_backend($1)                          3518      224.81        0.06      3518
+SELECT q.tok, q.lex, COALESCE(l.ndoc, $3)::int a         3        0.82        0.27         3

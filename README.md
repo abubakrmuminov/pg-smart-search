@@ -4,7 +4,7 @@ A high-performance Search SDK for PostgreSQL that provides speed and relevance c
 
 ## 🌟 Key Features
 
-- 🏎️ **Parallel Search Strategy**: Runs FTS and Trigram searches concurrently (hedged, not raced blindly) and returns as soon as one branch finds results.
+- 🏎️ **Deterministic & Parallel Hybrid Strategy**: Executes lightning-fast linguistic FTS first; on zero rows, launches substring `ILIKE` and SymSpell `dictionary_fuzzy` concurrently, returning exact substring matches or typo-corrected FTS candidates while automatically canceling losing background branches.
 - 🧟 **Zombie Query Prevention**: Automatically cancels the losing background query via `AbortSignal` as soon as a winner is found.
 - ⚡ **Turbo Mode (AOT)**: Support for stored generated columns (`tsvector`) for lightning-fast linguistic search.
 - 🧠 **Smart Hybrid Fallback**: FTS/ILIKE -> Trigram Fuzzy -> Keyboard Layout Correction -> ISO 9 Transliteration (the last two only trigger when `language: 'ru'` is passed).
@@ -29,24 +29,24 @@ Duration: 30 seconds benchmark + 5 seconds warmup per concurrency level.
 
 | Concurrency | Avg Latency | p50 Latency | p95 Latency | p99 Latency | Cold Throughput | Queries Executed |
 | :---------- | :---------- | :---------- | :---------- | :---------- | :-------------- | :--------------- |
-| 1 worker    | 10.7 ms     | 9.6 ms      | 23.5 ms     | 39.3 ms     | 93 req/s        | 2,796            |
-| 8 workers   | 20.7 ms     | 19.8 ms     | 39.6 ms     | 55.9 ms     | 386 req/s       | 11,577           |
-| 32 workers  | 79.2 ms     | 79.7 ms     | 139.1 ms    | 179.4 ms    | 404 req/s       | 12,130           |
-| 64 workers  | 160.1 ms    | 167.2 ms    | 266.4 ms    | 314.5 ms    | 399 req/s       | 12,014           |
+| 1 worker    | 5.92 ms     | 5.35 ms     | 11.15 ms    | 15.85 ms    | 169 req/s       | 5,066            |
+| 8 workers   | 10.32 ms    | 9.15 ms     | 20.35 ms    | 29.95 ms    | 775 req/s       | 23,267           |
+| 32 workers  | 34.67 ms    | 35.95 ms    | 56.85 ms    | 84.95 ms    | 923 req/s       | 27,698           |
+| 64 workers  | 67.94 ms    | 78.25 ms    | 97.45 ms    | 112.95 ms   | 940 req/s       | 28,189           |
 
-> **Honest Single-Core CPU Ceiling**: At $C \ge 8$, cold throughput plateaus at **~390–405 RPS per Node.js process** because a single Node.js thread reaches 100% CPU saturation (as confirmed by V8 CPU profiling: 93.4% active CPU, with socket `writev` and SQL buffer serialization consuming ~32% self-time).
-> The database backend remains underutilized (average active backends: 2.5, PostgreSQL CPU: ~4 cores out of 12).
-> As predicted by Little's Law ($C / \text{Throughput} = \text{Latency}$), the latency increase from $C=8$ to $C=64$ is queuing delay in the single Node.js event loop.
-> To achieve 1,000+ uncached RPS, run multiple worker processes via Node.js `cluster` mode or Kubernetes pods.
+> **Testbed Hardware & Environment**: AMD Ryzen 5 5500U (6C/12T, 15W TDP, AC power / Max Performance mode), 16 GB RAM, Docker Desktop + WSL2, PostgreSQL 16-alpine.
+> **Single-Core Architecture & Scaling**: At $C=32$, cold throughput reaches **923–1,040 RPS per Node.js process** (Pass 1: 923 RPS, Pass 2: 1,040 RPS) across 1M rows with zero cache hits, driven by SymSpell in-memory candidate generation, B-Tree bounded backward scans (`recency_pk`), and elimination of per-query GUC round-trips.
+> The throughput plateau at $C \ge 32$ is strictly the 100% saturation of a single Node.js V8 event loop thread ($923\text{ RPS} \times 1.064\text{ ms} \approx 1{,}000\text{ ms CPU/sec}$). The database connection pool is not exhausted (average active backends: $5.2 - 7.4$ out of $80$ pool connections).
+> To scale further beyond 1,000+ uncached RPS, run multiple worker processes via Node.js `cluster` mode or horizontal container replicas.
 
 ### Hot Search (in-memory cache, zero DB I/O)
 
 | Concurrency | Avg Latency | p50 Latency | p95 Latency | p99 Latency | Hot Throughput  | Queries Executed |
 | :---------- | :---------- | :---------- | :---------- | :---------- | :-------------- | :--------------- |
-| 1 worker    | 0.060 ms    | 0.050 ms    | 0.150 ms    | 0.150 ms    | 17,653 req/s    | 529,584          |
-| 8 workers   | 0.440 ms    | 0.350 ms    | 0.750 ms    | 1.150 ms    | 18,203 req/s    | 546,077          |
-| 32 workers  | 1.870 ms    | 1.550 ms    | 3.050 ms    | 4.750 ms    | 17,084 req/s    | 512,508          |
-| 64 workers  | 3.670 ms    | 3.150 ms    | 5.650 ms    | 8.850 ms    | 17,411 req/s    | 522,338          |
+| 1 worker    | 0.022 ms    | 0.028 ms    | 0.033 ms    | 0.052 ms    | 45,366 req/s    | 1,360,985        |
+| 8 workers   | 0.182 ms    | 0.177 ms    | 0.238 ms    | 0.367 ms    | 43,737 req/s    | 1,312,135        |
+| 32 workers  | 0.738 ms    | 0.713 ms    | 0.968 ms    | 1.298 ms    | 43,352 req/s    | 1,300,564        |
+| 64 workers  | 1.451 ms    | 1.393 ms    | 1.983 ms    | 2.527 ms    | 44,088 req/s    | 1,322,654        |
 
 \*Raw data, execution plans, and V8 profiles are stored in [`bench/results-3.0.0.json`](./bench/results-3.0.0.json) and [`bench/raw/`](./bench/raw/).
 
@@ -86,7 +86,7 @@ const engine = new TrigramSearchEngine(adapter, {
     deletesTable: "hadiths_words_deletes", // SymSpell delete-1 variants table
     lexemeTable: "hadiths_lexemes",         // Stemmed lexeme frequencies for routing
     frequentNdocThreshold: 3000,           // Threshold for recency routing (default: 3000)
-    threshold: 0.3,
+    threshold: 0.3,                        // Similarity threshold for words > 6 chars (default: 0.3; words <= 6 chars dynamically use 0.2)
     minNdoc: 2,
   },
 });
@@ -109,7 +109,7 @@ const corrected = await engine.search({
 
 - `'relevance'`: Evaluates `ts_rank` and sorts by `relevance DESC`.
 - `'recency'`: Sorts by `(id + 0) DESC`. By using the expression `(id + 0)`, PostgreSQL is forced to evaluate the GIN index via Bitmap Index Scan and heapsort the top rows, completely eliminating the 10+ second backward primary key index scan trap.
-- `'recency_pk'`: Sorts by `id DESC` within a bounded window `id > (SELECT coalesce(max(id), 0) - recencyScanDepth FROM table)` (default depth: 100,000). If fewer than `limit` rows are returned, it automatically falls back to safe GIN Bitmap scan `(id + 0) DESC`. Safe only for single ultra-frequent tokens ($ndoc \ge 10{,}000$ and $ndoc\_recent \ge 20$) without additional filters, where execution completes in **$0.48 - 0.91\text{ ms}$**.
+- `'recency_pk'`: Sorts by `id DESC` within a bounded window `id > (SELECT coalesce(max(id), 0) - recencyScanDepth FROM table)` (default depth: 100,000). If fewer than `limit` rows are returned, it automatically falls back to safe GIN Bitmap scan `(id + 0) DESC`. Safe only for single ultra-frequent tokens ($ndoc \ge 10{,}000$ and $ndoc\_recent \ge 20$) without additional filters, where execution completes in **$\text{p50} = 0.91\text{ ms}, \max = 3.95\text{ ms}$**.
 - `'auto'` (default): Checks token frequencies and recent density in the in-memory metadata cache.
   - If all tokens are frequent ($ndoc > 3000$) and no selective filters are active, routes to recency.
   - If the query is a single ultra-frequent token with confirmed recent density ($ndoc \ge 10{,}000$ and $ndoc\_recent \ge 20$), routes to `'recency_pk'`.
