@@ -13,7 +13,7 @@ Generated: 2026-10-11T09:48:57.223Z
 -- $3 = 0
 
                 SELECT * 
-                FROM "hadiths"
+                FROM "documents"
                 WHERE ("text" ILIKE '%' || $1 || '%')
                 ORDER BY "id" ASC
                 LIMIT $2 OFFSET $3
@@ -25,10 +25,10 @@ Limit  (cost=627.33..627.38 rows=21 width=129) (actual time=253.005..253.009 row
         Sort Key: id
         Sort Method: quicksort  Memory: 25kB
         Buffers: shared hit=278 read=112
-        ->  Bitmap Heap Scan on hadiths  (cost=248.36..624.66 rows=99 width=129) (actual time=252.217..252.218 rows=0 loops=1)
+        ->  Bitmap Heap Scan on documents  (cost=248.36..624.66 rows=99 width=129) (actual time=252.217..252.218 rows=0 loops=1)
               Recheck Cond: (text ~~* '%knowledge actions%'::text)
               Buffers: shared hit=275 read=112
-              ->  Bitmap Index Scan on idx_hadiths_trgm_gin  (cost=0.00..248.33 rows=99 width=0) (actual time=252.208..252.209 rows=0 loops=1)
+              ->  Bitmap Index Scan on idx_documents_trgm_gin  (cost=0.00..248.33 rows=99 width=0) (actual time=252.208..252.209 rows=0 loops=1)
                     Index Cond: (text ~~* '%knowledge actions%'::text)
                     Buffers: shared hit=275 read=112
 Planning:
@@ -49,7 +49,7 @@ Execution Time: 254.813 ms
             SELECT *,
                    1.0 as relevance
                    
-            FROM "hadiths"
+            FROM "documents"
             WHERE ("search_vector") @@ websearch_to_tsquery('english', $1) 
             ORDER BY ("id" + 0) DESC
             LIMIT $2 OFFSET $3
@@ -61,10 +61,10 @@ Limit  (cost=38.03..38.04 rows=2 width=165) (actual time=6.729..6.731 rows=0 loo
         Sort Key: ((id + 0)) DESC
         Sort Method: quicksort  Memory: 25kB
         Buffers: shared hit=7 read=4
-        ->  Bitmap Heap Scan on hadiths  (cost=30.05..38.02 rows=2 width=165) (actual time=6.594..6.595 rows=0 loops=1)
+        ->  Bitmap Heap Scan on documents  (cost=30.05..38.02 rows=2 width=165) (actual time=6.594..6.595 rows=0 loops=1)
               Recheck Cond: (search_vector @@ '''knowledg'' & ''action'''::tsquery)
               Buffers: shared hit=7 read=4
-              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..30.05 rows=2 width=0) (actual time=6.587..6.588 rows=0 loops=1)
+              ->  Bitmap Index Scan on idx_documents_fts  (cost=0.00..30.05 rows=2 width=0) (actual time=6.587..6.588 rows=0 loops=1)
                     Index Cond: (search_vector @@ '''knowledg'' & ''action'''::tsquery)
                     Buffers: shared hit=7 read=4
 Planning:
@@ -83,7 +83,7 @@ Execution Time: 6.989 ms
 -- $3 = 0
 
             SELECT * 
-            FROM "hadiths"
+            FROM "documents"
             WHERE ("text" ILIKE '%' || $1 || '%')
             ORDER BY "id" ASC
             LIMIT $2 OFFSET $3
@@ -95,10 +95,10 @@ Limit  (cost=627.33..627.38 rows=21 width=129) (actual time=42.334..42.336 rows=
         Sort Key: id
         Sort Method: quicksort  Memory: 25kB
         Buffers: shared hit=390
-        ->  Bitmap Heap Scan on hadiths  (cost=248.36..624.66 rows=99 width=129) (actual time=42.248..42.249 rows=0 loops=1)
+        ->  Bitmap Heap Scan on documents  (cost=248.36..624.66 rows=99 width=129) (actual time=42.248..42.249 rows=0 loops=1)
               Recheck Cond: (text ~~* '%knowledge actions%'::text)
               Buffers: shared hit=387
-              ->  Bitmap Index Scan on idx_hadiths_trgm_gin  (cost=0.00..248.33 rows=99 width=0) (actual time=42.243..42.244 rows=0 loops=1)
+              ->  Bitmap Index Scan on idx_documents_trgm_gin  (cost=0.00..248.33 rows=99 width=0) (actual time=42.243..42.244 rows=0 loops=1)
                     Index Cond: (text ~~* '%knowledge actions%'::text)
                     Buffers: shared hit=387
 Planning:
@@ -119,7 +119,7 @@ Execution Time: 43.053 ms
             SELECT *,
                    ts_rank("search_vector", websearch_to_tsquery('english', $1), 32) as relevance
                    
-            FROM "hadiths"
+            FROM "documents"
             WHERE ("search_vector") @@ websearch_to_tsquery('english', $1) 
             ORDER BY relevance DESC
             LIMIT $2 OFFSET $3
@@ -131,10 +131,10 @@ Limit  (cost=38.03..38.04 rows=2 width=133) (actual time=0.736..0.740 rows=0 loo
         Sort Key: (ts_rank(search_vector, '''knowledg'' & ''action'''::tsquery, 32)) DESC
         Sort Method: quicksort  Memory: 25kB
         Buffers: shared hit=11
-        ->  Bitmap Heap Scan on hadiths  (cost=30.05..38.02 rows=2 width=133) (actual time=0.692..0.694 rows=0 loops=1)
+        ->  Bitmap Heap Scan on documents  (cost=30.05..38.02 rows=2 width=133) (actual time=0.692..0.694 rows=0 loops=1)
               Recheck Cond: (search_vector @@ '''knowledg'' & ''action'''::tsquery)
               Buffers: shared hit=11
-              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..30.05 rows=2 width=0) (actual time=0.686..0.688 rows=0 loops=1)
+              ->  Bitmap Index Scan on idx_documents_fts  (cost=0.00..30.05 rows=2 width=0) (actual time=0.686..0.688 rows=0 loops=1)
                     Index Cond: (search_vector @@ '''knowledg'' & ''action'''::tsquery)
                     Buffers: shared hit=11
 Planning:
@@ -153,7 +153,7 @@ Execution Time: 0.883 ms
 -- $3 = 0
 
             SELECT * 
-            FROM "hadiths"
+            FROM "documents"
             WHERE ("text" ILIKE '%' || $1 || '%')
             ORDER BY "id" ASC
             LIMIT $2 OFFSET $3
@@ -165,10 +165,10 @@ Limit  (cost=627.33..627.38 rows=21 width=129) (actual time=38.639..38.641 rows=
         Sort Key: id
         Sort Method: quicksort  Memory: 25kB
         Buffers: shared hit=387
-        ->  Bitmap Heap Scan on hadiths  (cost=248.36..624.66 rows=99 width=129) (actual time=38.612..38.613 rows=0 loops=1)
+        ->  Bitmap Heap Scan on documents  (cost=248.36..624.66 rows=99 width=129) (actual time=38.612..38.613 rows=0 loops=1)
               Recheck Cond: (text ~~* '%knowledge actions%'::text)
               Buffers: shared hit=387
-              ->  Bitmap Index Scan on idx_hadiths_trgm_gin  (cost=0.00..248.33 rows=99 width=0) (actual time=38.607..38.608 rows=0 loops=1)
+              ->  Bitmap Index Scan on idx_documents_trgm_gin  (cost=0.00..248.33 rows=99 width=0) (actual time=38.607..38.608 rows=0 loops=1)
                     Index Cond: (text ~~* '%knowledge actions%'::text)
                     Buffers: shared hit=387
 Planning:
@@ -183,12 +183,12 @@ Execution Time: 39.187 ms
 
 --- SQL QUERY ---
 -- $1 = ["knwoledge","actinos"]
-SELECT count(*)::int as token_count, min(ndoc)::int as min_ndoc FROM "hadiths_words" WHERE word = ANY($1)
+SELECT count(*)::int as token_count, min(ndoc)::int as min_ndoc FROM "documents_words" WHERE word = ANY($1)
 
 --- PHYSICAL QUERY PLAN ---
 Aggregate  (cost=12.88..12.89 rows=1 width=8) (actual time=1.477..1.479 rows=1 loops=1)
   Buffers: shared hit=8 read=1
-  ->  Index Scan using idx_hadiths_words_word on hadiths_words  (cost=0.42..12.87 rows=2 width=4) (actual time=1.464..1.465 rows=0 loops=1)
+  ->  Index Scan using idx_documents_words_word on documents_words  (cost=0.42..12.87 rows=2 width=4) (actual time=1.464..1.465 rows=0 loops=1)
         Index Cond: (word = ANY ('{knwoledge,actinos}'::text[]))
         Buffers: shared hit=8 read=1
 Planning:
@@ -209,7 +209,7 @@ Execution Time: 1.611 ms
             SELECT *,
                    ts_rank("search_vector", websearch_to_tsquery('english', $1), 32) as relevance
                    
-            FROM "hadiths"
+            FROM "documents"
             WHERE ("search_vector") @@ websearch_to_tsquery('english', $1) 
             ORDER BY relevance DESC
             LIMIT $2 OFFSET $3
@@ -221,10 +221,10 @@ Limit  (cost=34.07..34.07 rows=1 width=133) (actual time=1.650..1.652 rows=0 loo
         Sort Key: (ts_rank(search_vector, '''knwoledg'' & ''actino'''::tsquery, 32)) DESC
         Sort Method: quicksort  Memory: 25kB
         Buffers: shared hit=6 read=1
-        ->  Bitmap Heap Scan on hadiths  (cost=30.04..34.06 rows=1 width=133) (actual time=1.631..1.631 rows=0 loops=1)
+        ->  Bitmap Heap Scan on documents  (cost=30.04..34.06 rows=1 width=133) (actual time=1.631..1.631 rows=0 loops=1)
               Recheck Cond: (search_vector @@ '''knwoledg'' & ''actino'''::tsquery)
               Buffers: shared hit=6 read=1
-              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..30.04 rows=1 width=0) (actual time=1.623..1.624 rows=0 loops=1)
+              ->  Bitmap Index Scan on idx_documents_fts  (cost=0.00..30.04 rows=1 width=0) (actual time=1.623..1.624 rows=0 loops=1)
                     Index Cond: (search_vector @@ '''knwoledg'' & ''actino'''::tsquery)
                     Buffers: shared hit=6 read=1
 Planning:
@@ -243,7 +243,7 @@ Execution Time: 1.782 ms
 -- $3 = 0
 
             SELECT * 
-            FROM "hadiths"
+            FROM "documents"
             WHERE ("text" ILIKE '%' || $1 || '%')
             ORDER BY "id" ASC
             LIMIT $2 OFFSET $3
@@ -255,10 +255,10 @@ Limit  (cost=627.33..627.38 rows=21 width=129) (actual time=5.875..5.877 rows=0 
         Sort Key: id
         Sort Method: quicksort  Memory: 25kB
         Buffers: shared hit=63 read=4
-        ->  Bitmap Heap Scan on hadiths  (cost=248.36..624.66 rows=99 width=129) (actual time=5.844..5.846 rows=0 loops=1)
+        ->  Bitmap Heap Scan on documents  (cost=248.36..624.66 rows=99 width=129) (actual time=5.844..5.846 rows=0 loops=1)
               Recheck Cond: (text ~~* '%knwoledge actinos%'::text)
               Buffers: shared hit=63 read=4
-              ->  Bitmap Index Scan on idx_hadiths_trgm_gin  (cost=0.00..248.33 rows=99 width=0) (actual time=5.839..5.841 rows=0 loops=1)
+              ->  Bitmap Index Scan on idx_documents_trgm_gin  (cost=0.00..248.33 rows=99 width=0) (actual time=5.839..5.841 rows=0 loops=1)
                     Index Cond: (text ~~* '%knwoledge actinos%'::text)
                     Buffers: shared hit=63 read=4
 Planning:
@@ -282,7 +282,7 @@ Execution Time: 6.616 ms
                 c.candidates
             FROM unnest($1::text[]) WITH ORDINALITY AS t(tok, ord)
             LEFT JOIN LATERAL (
-                SELECT w.word FROM "hadiths_words" w
+                SELECT w.word FROM "documents_words" w
                 WHERE w.word = t.tok
                 LIMIT 1
             ) exact ON true
@@ -290,7 +290,7 @@ Execution Time: 6.616 ms
                 SELECT json_agg(json_build_object('word', w.word, 'ndoc', w.ndoc, 'sim', w.sim)) AS candidates
                 FROM (
                     SELECT w2.word, w2.ndoc, similarity(w2.word, t.tok) AS sim
-                    FROM "hadiths_words" w2
+                    FROM "documents_words" w2
                     WHERE exact.word IS NULL
                       AND length(t.tok) >= 3
                       AND w2.word % t.tok
@@ -312,7 +312,7 @@ Nested Loop Left Join  (cost=508.97..1026.06 rows=2 width=80) (actual time=7.400
         ->  Function Scan on unnest t  (cost=0.00..0.02 rows=2 width=40) (actual time=0.169..0.173 rows=2 loops=1)
         ->  Limit  (cost=0.42..4.44 rows=1 width=8) (actual time=0.098..0.098 rows=0 loops=2)
               Buffers: shared hit=6
-              ->  Index Only Scan using idx_hadiths_words_word on hadiths_words w  (cost=0.42..4.44 rows=1 width=8) (actual time=0.062..0.062 rows=0 loops=2)
+              ->  Index Only Scan using idx_documents_words_word on documents_words w  (cost=0.42..4.44 rows=1 width=8) (actual time=0.062..0.062 rows=0 loops=2)
                     Index Cond: (word = t.tok)
                     Heap Fetches: 0
                     Buffers: shared hit=6
@@ -327,14 +327,14 @@ Nested Loop Left Join  (cost=508.97..1026.06 rows=2 width=80) (actual time=7.400
                     ->  Result  (cost=17.02..503.24 rows=172 width=16) (actual time=6.128..7.508 rows=6 loops=2)
                           One-Time Filter: ((w.word IS NULL) AND (length(t.tok) >= 3))
                           Buffers: shared hit=101
-                          ->  Bitmap Heap Scan on hadiths_words w2  (cost=17.02..502.81 rows=172 width=12) (actual time=6.075..7.440 rows=6 loops=2)
+                          ->  Bitmap Heap Scan on documents_words w2  (cost=17.02..502.81 rows=172 width=12) (actual time=6.075..7.440 rows=6 loops=2)
                                 Recheck Cond: (word % t.tok)
                                 Rows Removed by Index Recheck: 60
                                 Filter: ((ndoc >= 2) AND (abs((length(word) - length(t.tok))) <= 2))
                                 Rows Removed by Filter: 8
                                 Heap Blocks: exact=62
                                 Buffers: shared hit=101
-                                ->  Bitmap Index Scan on idx_hadiths_words_trgm  (cost=0.00..16.97 rows=829 width=0) (actual time=2.894..2.894 rows=73 loops=2)
+                                ->  Bitmap Index Scan on idx_documents_words_trgm  (cost=0.00..16.97 rows=829 width=0) (actual time=2.894..2.894 rows=73 loops=2)
                                       Index Cond: (word % t.tok)
                                       Buffers: shared hit=39
 Planning:

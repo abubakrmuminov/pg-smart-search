@@ -14,7 +14,7 @@ async function debug() {
         WITH search_results AS (
             SELECT *, 
                    ts_rank_cd(search_vector, websearch_to_tsquery('english', 'Great AI Impacts'), 32) as relevance
-            FROM hadiths
+            FROM documents
             WHERE (search_vector) @@ websearch_to_tsquery('english', 'Great AI Impacts')
         )
         SELECT *, 0 as total_count
@@ -33,7 +33,7 @@ async function debug() {
     console.log('\n--- EXPLAIN ANALYZE for ILIKE Query ---');
     const ilikeQuery = `
         SELECT *, COUNT(*) OVER() as total_count 
-        FROM hadiths
+        FROM documents
         WHERE (text ILIKE '%Great AI Impacts%')
         ORDER BY id ASC
         LIMIT 20 OFFSET 0

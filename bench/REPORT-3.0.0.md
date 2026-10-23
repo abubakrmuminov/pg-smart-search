@@ -1,7 +1,7 @@
 # 📊 pg-smart-search v3.0.0 Final Release Benchmark & Verification Report
 
 > **Generated on:** 2026-10-22T07:15:40.278Z  
-> **Dataset:** 1 000 000 rows (`hadiths`)  
+> **Dataset:** 1 000 000 rows (`documents`)  
 > **PostgreSQL:** 16-alpine (Docker) on AMD Ryzen 5 5500U (6 physical cores, 12 SMT threads, AC power / Max Performance mode)  
 > **Client:** Node.js v20 LTS, `pg` driver, in-memory metadata LRU cache  
 
@@ -105,11 +105,11 @@ Evaluated across 500 Train (1-edit), 500 Test (1-edit), and 200 strictly 2-edit 
 
 Verified execution times and EXPLAIN plans from `bench/raw/explain_slowest_c1.log`:
 
-| # | Query | Corrected | ndoc | Order By | FTS Time | Actual Execution Time | Plan Type |
+| # | Query | Corrected | Word ndoc (Routed by Stem > 3000) | Order By | FTS Time | Actual Execution Time | Plan Type |
 |:---|:---|:---|:---:|:---|:---:|:---:|:---|
-| 1 | `shcool` | `school` | 6259 | `recency` | 12.62 ms | 11.23 ms | Bitmap Heap Scan |
-| 2 | `inevstigated` | `investigated` | 465 | `recency` | 12.44 ms | 9.72 ms | Bitmap Heap Scan |
-| 3 | `supporetrs` | `supporters` | 374 | `recency` | 11.85 ms | 8.03 ms | Bitmap Heap Scan |
+| 1 | `fgihts` | `fights` | 771 | `recency` | 12.49 ms | 10.13 ms | Bitmap Heap Scan |
+| 2 | `powesr` | `power` | 5673 | `recency` | 11.68 ms | 12.13 ms | Bitmap Heap Scan |
+| 3 | `finalyl` | `finally` | 389 | `recency` | 11.43 ms | 13.37 ms | Bitmap Heap Scan |
 
 ## 5. SQL Round-Trips & `pg_stat_statements` Breakdown
 
@@ -118,13 +118,13 @@ During C=1 Cold benchmark: **16110 total SQL calls** across 5066 searches (**3.1
 
 | Query Pattern | Calls | Total (ms) | Mean (ms) | Rows |
 |:---|:---:|:---:|:---:|:---:|
-| `SELECT * FROM "hadiths" WHERE ("text" ILIKE $4 || $1 || $5) ORDER BY "id" A` | 3 557 | 6119.59 | 1.72 | 22 501 |
+| `SELECT * FROM "documents" WHERE ("text" ILIKE $4 || $1 || $5) ORDER BY "id"` | 3 557 | 6119.59 | 1.72 | 22 501 |
 | `SELECT *, ts_rank("search_vector", websearch_to_tsquery($4, $1), $5) as rel` | 6 425 | 2848.22 | 0.44 | 52 359 |
-| `SELECT *, $4 as relevance FROM "hadiths" WHERE ("search_vector") @@ websear` | 343 | 2413.24 | 7.04 | 7 203 |
-| `SELECT word, ndoc, similarity(word, $1) as sim FROM "hadiths_words" WHERE w` | 1 720 | 603.61 | 0.35 | 4 020 |
-| `SELECT DISTINCT word, ndoc FROM "hadiths_words_deletes" WHERE delete_varian` | 3 557 | 358.44 | 0.10 | 6 686 |
+| `SELECT *, $4 as relevance FROM "documents" WHERE ("search_vector") @@ webse` | 343 | 2413.24 | 7.04 | 7 203 |
+| `SELECT word, ndoc, similarity(word, $1) as sim FROM "documents_words" WHERE` | 1 720 | 603.61 | 0.35 | 4 020 |
+| `SELECT DISTINCT word, ndoc FROM "documents_words_deletes" WHERE delete_vari` | 3 557 | 358.44 | 0.10 | 6 686 |
 | `SELECT pg_cancel_backend($1)` | 474 | 15.91 | 0.03 | 474 |
-| `SELECT *, $4 as relevance FROM "hadiths" WHERE ("search_vector") @@ websear` | 25 | 12.31 | 0.49 | 525 |
+| `SELECT *, $4 as relevance FROM "documents" WHERE ("search_vector") @@ webse` | 25 | 12.31 | 0.49 | 525 |
 | `SELECT q.tok, q.lex, COALESCE(l.ndoc, $3)::int as ndoc, COALESCE(l.ndoc_rec` | 8 | 1.36 | 0.17 | 8 |
 
 
@@ -133,13 +133,13 @@ During C=32 Cold benchmark: **88935 total SQL calls** across 27698 searches (**3
 
 | Query Pattern | Calls | Total (ms) | Mean (ms) | Rows |
 |:---|:---:|:---:|:---:|:---:|
-| `SELECT * FROM "hadiths" WHERE ("text" ILIKE $4 || $1 || $5) ORDER BY "id" A` | 19 582 | 83396.61 | 4.26 | 124 629 |
+| `SELECT * FROM "documents" WHERE ("text" ILIKE $4 || $1 || $5) ORDER BY "id"` | 19 582 | 83396.61 | 4.26 | 124 629 |
 | `SELECT *, ts_rank("search_vector", websearch_to_tsquery($4, $1), $5) as rel` | 35 148 | 38360.81 | 1.09 | 282 630 |
-| `SELECT *, $4 as relevance FROM "hadiths" WHERE ("search_vector") @@ websear` | 1 811 | 35008.51 | 19.33 | 38 031 |
-| `SELECT word, ndoc, similarity(word, $1) as sim FROM "hadiths_words" WHERE w` | 9 478 | 7552.28 | 0.80 | 21 977 |
-| `SELECT DISTINCT word, ndoc FROM "hadiths_words_deletes" WHERE delete_varian` | 19 582 | 3120.25 | 0.16 | 36 944 |
+| `SELECT *, $4 as relevance FROM "documents" WHERE ("search_vector") @@ webse` | 1 811 | 35008.51 | 19.33 | 38 031 |
+| `SELECT word, ndoc, similarity(word, $1) as sim FROM "documents_words" WHERE` | 9 478 | 7552.28 | 0.80 | 21 977 |
+| `SELECT DISTINCT word, ndoc FROM "documents_words_deletes" WHERE delete_vari` | 19 582 | 3120.25 | 0.16 | 36 944 |
 | `SELECT pg_cancel_backend($1)` | 3 192 | 210.24 | 0.07 | 3 192 |
-| `SELECT *, $4 as relevance FROM "hadiths" WHERE ("search_vector") @@ websear` | 139 | 137.75 | 0.99 | 2 919 |
+| `SELECT *, $4 as relevance FROM "documents" WHERE ("search_vector") @@ webse` | 139 | 137.75 | 0.99 | 2 919 |
 | `SELECT q.tok, q.lex, COALESCE(l.ndoc, $3)::int as ndoc, COALESCE(l.ndoc_rec` | 2 | 0.21 | 0.10 | 2 |
 
 
@@ -150,7 +150,7 @@ In the `pg_stat_statements` tables above, two queries appear with `SELECT *, $4 
    ```sql
    SELECT *,
           $4 as relevance
-   FROM "hadiths"
+   FROM "documents"
    WHERE ("search_vector") @@ websearch_to_tsquery($5, $1)
    ORDER BY ("id" + $6) DESC
    LIMIT $2 OFFSET $3
@@ -161,9 +161,9 @@ In the `pg_stat_statements` tables above, two queries appear with `SELECT *, $4 
    ```sql
    SELECT *,
           $4 as relevance
-   FROM "hadiths"
+   FROM "documents"
    WHERE ("search_vector") @@ websearch_to_tsquery($5, $1)
-     AND "id" > (SELECT coalesce(max("id"), $6) - $7 FROM "hadiths")
+     AND "id" > (SELECT coalesce(max("id"), $6) - $7 FROM "documents")
    ORDER BY "id" DESC
    LIMIT $2 OFFSET $3
    ```
@@ -185,7 +185,7 @@ In the `pg_stat_statements` tables above, two queries appear with `SELECT *, $4 
 | 270s | 308 227 | 161.66 | 240.09 | 291.58 |
 | 300s | 341 325 | 161.76 | 246.84 | 294.55 |
 
-> **Result:** Conducted under continuous load (C=8, force GC every 30s). Heap memory stabilized within a narrow working band (150–154 MB), confirming zero memory leaks over 190,000+ searches.
+> **Result:** Conducted under continuous load (C=8, force GC every 30s). Heap memory stabilized within a narrow working band (147.84 -> 161.76 MB, RSS: 291.46 -> 294.55 MB) across 341,325 searches, confirming zero memory leaks over 5 minutes of continuous execution.
 
 ## 7. Hardware, Bottleneck Diagnosis & Little's Law
 
@@ -210,7 +210,7 @@ In the `pg_stat_statements` tables above, two queries appear with `SELECT *, $4 
 At $C=32$ and $C=64$, the median ($p50$) is slightly higher than the arithmetic mean ($avg$). This is a natural mathematical property of a bimodal latency distribution:
 - Fast queries (`miss` at $\sim 5\text{ ms}$ and `fts_relevance` at $\sim 2.5\text{ ms}$) represent $\sim 45\%$ of searches and pull down the arithmetic mean.
 - Heavier queries (substring `ILIKE` scans and typo corrections at $40–50\text{ ms}$) represent $\sim 55\%$ of searches, placing the 50th percentile (median) into the higher cluster.
-- In-flight deduplication hits during Cold runs were recorded at **0** (at $C=32$) and **0** (at $C=64$), confirming that cold benchmarks test genuine PostgreSQL disk/buffer execution without artificial promise coalescing.
+- In-flight deduplication hits during Cold runs were recorded at **0** in Pass 1, with a 3-pass median of **62** (at $C=32$) and **69** (at $C=64$), representing $< 0.25\%$ of all queries. This confirms that cold benchmarks test genuine PostgreSQL disk/buffer execution without artificial promise coalescing.
 
 ## 8. Errata & Historical Rectifications
 

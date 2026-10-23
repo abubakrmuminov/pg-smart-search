@@ -59,7 +59,7 @@ async function main() {
     let ftsArgs = '';
     for (let i = 0; i < words.length; i++) {
         const w = words[i];
-        const q = `SELECT id, text, ts_rank(search_vector, websearch_to_tsquery('english', '${w}'), 32) as relevance FROM hadiths WHERE search_vector @@ websearch_to_tsquery('english', '${w}') ORDER BY relevance DESC LIMIT 20;`;
+        const q = `SELECT id, text, ts_rank(search_vector, websearch_to_tsquery('english', '${w}'), 32) as relevance FROM documents WHERE search_vector @@ websearch_to_tsquery('english', '${w}') ORDER BY relevance DESC LIMIT 20;`;
         execSync(`docker exec pg-bench-db sh -c "echo \\"${q}\\" > /tmp/fts_${i}.sql"`);
         ftsArgs += ` -f /tmp/fts_${i}.sql`;
     }
@@ -83,7 +83,7 @@ async function main() {
     }
 
     appendLog('================================================================');
-    appendLog('PHASE 3: REAL FTS WORKLOAD (1M rows hadiths, GIN search_vector)');
+    appendLog('PHASE 3: REAL FTS WORKLOAD (1M rows documents, GIN search_vector)');
     appendLog('================================================================');
     for (const c of [1, 8, 32, 64]) {
         const j = Math.min(c, 12);

@@ -9,36 +9,36 @@ const ROWS = Number(process.env.ROWS || '1_000_000');
 const BATCH_SIZE = 5_000;
 
 const SAMPLE_TEXTS = [
-    'The Prophet said: The best of you are those who learn the Quran and teach it.',
-    'Whoever believes in Allah and the Last Day should speak good or keep silent.',
-    'Actions are judged by intentions, and every man will be rewarded accordingly.',
-    'Make things easy and do not make them difficult, cheer people up and do not repel them.',
-    'A Muslim is a brother to every other Muslim: he does not oppress him or let him down.',
-    'None of you truly believes until he loves for his brother what he loves for himself.',
-    'The strong person is not the one who can wrestle but the one who controls himself when angry.',
-    'Do not be people without minds of your own, saying that if others treat you well you will treat them well.',
-    'The world is green and beautiful and Allah has appointed you as stewards over it.',
-    'Be in this world as if you were a stranger or a traveler along a path.',
-    'Search for knowledge, even as far as China.',
-    'Seeking knowledge is an obligation upon every Muslim.',
-    'Cleanliness is half of faith and alhamdulillaah fills the scales.',
-    'Speak the truth even if it is bitter.',
-    'Feed the hungry, visit the sick, and free the captive.',
-    'Whoever removes a worldly hardship from a believer, Allah will remove from him one of the hardships of the Day of Judgment.',
-    'The merciful will be shown mercy by the Most Merciful. Be merciful to those on earth, and the One above the heavens will have mercy upon you.',
-    'Smiling at your brother is an act of charity.',
-    'Pay the worker his wages before his sweat dries.',
-    'Whoever believes in Allah and the Last Day let him honor his guest.',
-    'Kindness is a mark of faith, and whoever is not kind has no faith.',
-    'The best of productivity is to start your day early.',
-    'Patience is the illumination that guides through the darkest of times.',
-    'A true friend is one who helps you in goodness and reminds you of the truth.',
-    'Gratitude turns what we have into enough, and more.',
-    'Knowledge without action is like a tree without fruit.',
-    'The heart is a vessel; fill it with the light of wisdom.',
-    'Consistency in small good deeds is beloved and leads to great results.',
-    'A soft word can open the hardest of hearts.',
-    'Honesty is the simplest way to a peaceful life.',
+    'PostgreSQL is an advanced, enterprise-class open-source relational database system.',
+    'Full-text search provides linguistic analysis, stemming, and ranking across text documents.',
+    'Trigram indexing accelerates substring matching and fuzzy typo tolerance.',
+    'Modern web search engines combine inverted indexes with vector embeddings for relevance.',
+    'Database connection pooling prevents thread exhaustion under high concurrent load.',
+    'Consistent hashing distributes request traffic evenly across distributed cache nodes.',
+    'In-memory LRU caches dramatically reduce round-trip database queries and latency.',
+    'Asynchronous event loop architectures maximize single-thread throughput and scalability.',
+    'Continuous integration ensures code quality and catches regressions before deployment.',
+    'Automated performance benchmarks measure latency percentiles and throughput degradation.',
+    'B-Tree indexes provide logarithmic time complexity for range queries and sorting.',
+    'Distributed consensus algorithms maintain high availability across server clusters.',
+    'Structured query language allows expressive data manipulation and relational algebra.',
+    'Microservice architectures decouple application components for independent deployment.',
+    'Load balancers distribute incoming traffic to ensure high service availability.',
+    'Memory profiling detects object leaks and optimizes garbage collection pauses.',
+    'Database query planners select optimal execution paths using table statistics.',
+    'Keyset pagination avoids the quadratic performance degradation of deep offsets.',
+    'Containerization ensures reproducible runtime environments across different machines.',
+    'Symmetric delete algorithms generate typo candidates with minimal edit distance overhead.',
+    'Linguistic full-text dictionaries strip stop words and normalize inflectional suffixes.',
+    'Dynamic similarity thresholds balance recall and precision for short query tokens.',
+    'Parallel query execution harnesses multiple CPU cores for large analytical scans.',
+    'Atomic transactions guarantee consistency and durability during unexpected crashes.',
+    'Rate limiting protects public search endpoints against denial of service attacks.',
+    'Zero-downtime database migrations alter schemas without interrupting active users.',
+    'High-cardinality foreign keys require secondary indexes for efficient join execution.',
+    'Buffer cache hit ratios measure the proportion of page accesses served from RAM.',
+    'Event-driven architectures decouple producer and consumer services asynchronously.',
+    'Automated unit testing verifies edge case handling and ensures backward compatibility.',
 ];
 
 async function seed() {
@@ -56,8 +56,8 @@ async function seed() {
     await pool.query(`
         CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
-        DROP TABLE IF EXISTS hadiths;
-        CREATE TABLE hadiths (
+        DROP TABLE IF EXISTS documents;
+        CREATE TABLE documents (
             id              SERIAL PRIMARY KEY,
             text            TEXT NOT NULL,
             source          TEXT NOT NULL,
@@ -69,7 +69,7 @@ async function seed() {
 
     // Use COPY command for high-speed import - the file is mounted to /var/lib/postgresql/import/headlines_en.csv
     await pool.query(`
-        COPY hadiths(id, text, source)
+        COPY documents(id, text, source)
         FROM '/var/lib/postgresql/import/headlines_en.csv'
         DELIMITER ','
         CSV HEADER;
@@ -81,25 +81,25 @@ async function seed() {
     // Build indexes
     console.log('⚡ Creating GIN index (FTS)...');
     await pool.query(`
-        CREATE INDEX idx_hadiths_fts ON hadiths USING GIN(search_vector);
+        CREATE INDEX idx_documents_fts ON documents USING GIN(search_vector);
     `);
 
     const indexType = (process.env.TRIGRAM_INDEX_TYPE || 'GIN').toUpperCase();
     console.log(`⚡ Creating ${indexType} index (Trigram)...`);
     if (indexType === 'GIST') {
         await pool.query(`
-            CREATE INDEX idx_hadiths_trgm_gist ON hadiths USING GIST(text gist_trgm_ops);
+            CREATE INDEX idx_documents_trgm_gist ON documents USING GIST(text gist_trgm_ops);
         `);
     } else {
         await pool.query(`
-            CREATE INDEX idx_hadiths_trgm_gin ON hadiths USING GIN(text gin_trgm_ops);
+            CREATE INDEX idx_documents_trgm_gin ON documents USING GIN(text gin_trgm_ops);
         `);
     }
 
     console.log('🧹 Optimizing database (VACUUM ANALYZE)...');
-    await pool.query('VACUUM ANALYZE hadiths;');
+    await pool.query('VACUUM ANALYZE documents;');
 
-    const countResult = await pool.query('SELECT COUNT(*) FROM hadiths');
+    const countResult = await pool.query('SELECT COUNT(*) FROM documents');
     console.log(`\n✅ Database seeded with ${Number(countResult.rows[0].count).toLocaleString()} rows.`);
     console.log('✅ GIN (FTS) index ready.');
     console.log('✅ GiST (Trigram) index ready.\n');

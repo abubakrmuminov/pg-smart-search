@@ -35,7 +35,7 @@ async function main() {
         console.log('Commands:');
         console.log(pc.green('  dict:create    ') + 'Builds a pre-aggregated word dictionary for fast fuzzy search');
         console.log(pc.dim('\nExample:'));
-        console.log(pc.dim('  pg-smart-search dict:create --table hadiths --column text --output hadiths_words --min-ndoc 2\n'));
+        console.log(pc.dim('  pg-smart-search dict:create --table documents --column text --output documents_words --min-ndoc 2\n'));
     }
 }
 

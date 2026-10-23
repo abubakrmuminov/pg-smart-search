@@ -30,9 +30,9 @@ Duration: 30 seconds benchmark + 5 seconds warmup per concurrency level.
 | Concurrency | Avg Latency | p50 Latency | p95 Latency | p99 Latency | Cold Throughput | Queries Executed |
 | :---------- | :---------- | :---------- | :---------- | :---------- | :-------------- | :--------------- |
 | 1 worker    | 5.92 ms     | 5.35 ms     | 11.15 ms    | 15.85 ms    | 169 req/s       | 5,066            |
-| 8 workers   | 10.32 ms    | 9.15 ms     | 20.35 ms    | 29.95 ms    | 775 req/s       | 23,267           |
+| 8 workers   | 10.32 ms    | 9.15 ms     | 20.35 ms    | 29.95 ms    | 775 req/s       | 23,251           |
 | 32 workers  | 34.67 ms    | 35.95 ms    | 56.85 ms    | 84.95 ms    | 923 req/s       | 27,698           |
-| 64 workers  | 67.94 ms    | 78.25 ms    | 97.45 ms    | 112.95 ms   | 940 req/s       | 28,189           |
+| 64 workers  | 67.94 ms    | 78.25 ms    | 97.45 ms    | 112.95 ms   | 940 req/s       | 28,276           |
 
 > **Testbed Hardware & Environment**: AMD Ryzen 5 5500U (6C/12T, 15W TDP, AC power / Max Performance mode), 16 GB RAM, Docker Desktop + WSL2, PostgreSQL 16-alpine.
 > **Single-Core Architecture & Scaling**: At $C=32$, cold throughput reaches **923–1,040 RPS per Node.js process** (Pass 1: 923 RPS, Pass 2: 1,040 RPS) across 1M rows with zero cache hits, driven by SymSpell in-memory candidate generation, B-Tree bounded backward scans (`recency_pk`), and elimination of per-query GUC round-trips.
@@ -68,7 +68,7 @@ Note: ADVANCED still computes and sorts `word_similarity` in memory for every ro
 Build an unstemmed word dictionary table for high-precision typo corrections:
 
 ```bash
-npx pg-smart-search dict:create --table hadiths --column text --output hadiths_words
+npx pg-smart-search dict:create --table documents --column text --output documents_words
 ```
 
 ### 2. Basic Usage
@@ -77,14 +77,14 @@ npx pg-smart-search dict:create --table hadiths --column text --output hadiths_w
 import { TrigramSearchEngine, MemoryCacheProvider } from "pg-smart-search";
 
 const engine = new TrigramSearchEngine(adapter, {
-  tableName: "hadiths",
+  tableName: "documents",
   searchColumns: ["text", "title"],
   ftsColumn: "search_vector", // Enabled via Turbo Mode
   cacheProvider: new MemoryCacheProvider(),
   dictionary: {
-    table: "hadiths_words",
-    deletesTable: "hadiths_words_deletes", // SymSpell delete-1 variants table
-    lexemeTable: "hadiths_lexemes",         // Stemmed lexeme frequencies for routing
+    table: "documents_words",
+    deletesTable: "documents_words_deletes", // SymSpell delete-1 variants table
+    lexemeTable: "documents_lexemes",         // Stemmed lexeme frequencies for routing
     frequentNdocThreshold: 3000,           // Threshold for recency routing (default: 3000)
     threshold: 0.3,                        // Similarity threshold for words > 6 chars (default: 0.3; words <= 6 chars dynamically use 0.2)
     minNdoc: 2,
@@ -127,12 +127,12 @@ const corrected = await engine.search({
 
 Create the full dictionary suite via CLI:
 ```bash
-npx pg-smart-search dict:create --table hadiths --column text --language english
+npx pg-smart-search dict:create --table documents --column text --language english
 ```
 This automatically builds and indexes 3 tables:
-1. `hadiths_words`: Base word vocabulary with B-Tree and GIN trigram indexes for exact and distance-2 fallback lookups.
-2. `hadiths_words_deletes`: Precomputed delete-1 variants for SymSpell symmetric delete candidate retrieval ($p50 = 2.26\text{ ms}$).
-3. `hadiths_lexemes`: Stemmed lexeme document frequencies (`to_tsvector`) for accurate stem routing (fixes words like `strikes` where word frequency was low but lexeme frequency was high).
+1. `documents_words`: Base word vocabulary with B-Tree and GIN trigram indexes for exact and distance-2 fallback lookups.
+2. `documents_words_deletes`: Precomputed delete-1 variants for SymSpell symmetric delete candidate retrieval ($p50 = 2.26\text{ ms}$).
+3. `documents_lexemes`: Stemmed lexeme document frequencies (`to_tsvector`) for accurate stem routing (fixes words like `strikes` where word frequency was low but lexeme frequency was high).
 
 ## 🔋 Advanced Features
 
@@ -147,7 +147,7 @@ const cache = new RedisCacheProvider(myRedisClient);
 
 ### Parallel Fast-Track
 
-The engine doesn't wait for all strategies. If the fast FTS finds results, it returns them immediately and cancels the slower trigram searches via `AbortSignal`.
+The engine executes a deterministic linguistic FTS search first. If zero rows are returned, it concurrently launches substring `ILIKE` and `SymSpell dictionary -> fts_corrected` in parallel. As soon as the winning branch yields results, the losing background branch is immediately terminated via `AbortSignal` and `pg_cancel_backend()`.
 
 ### Benchmark Your Data
 

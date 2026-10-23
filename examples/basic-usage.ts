@@ -26,24 +26,24 @@ class MockPrismaAdapter implements DatabaseAdapter {
 async function runExample() {
     const adapter = new MockPrismaAdapter();
     
-    // Initialize the engine for translations table
+    // Initialize the engine for documents table
     const engine = new TrigramSearchEngine(adapter, {
-        tableName: 'translations',
+        tableName: 'documents',
         searchColumns: ['text'],
         languageColumn: 'language_code',
         defaultLimit: 10
     });
 
-    console.log('--- Searching for "prayer" with typos ---');
+    console.log('--- Searching for "database" with typos ---');
     await engine.search({
-        query: 'paryer', // Typo
+        query: 'databaes', // Typo
         language: 'en',
-        filters: { grade: 'sahih' }
+        filters: { category: 'engineering' }
     });
 
     console.log('\n--- Searching with wrong layout ---');
     await engine.search({
-        query: 'vjkbndf', // "молитва" in EN layout
+        query: 'gjbcr', // "поиск" in EN layout
         language: 'ru'
     });
 }

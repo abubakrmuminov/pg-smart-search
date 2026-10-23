@@ -34,7 +34,7 @@ async function runScalabilityBench() {
 
         // 3. Warm up & Bench
         const engine = new TrigramSearchEngine(adapter, {
-            tableName: 'hadiths',
+            tableName: 'documents',
             searchColumns: ['text'],
             ftsColumn: 'search_vector'
         });

@@ -1456,7 +1456,7 @@ describe('TrigramSearchEngine — path metadata & warmup (#Turn6 & #Turn10)', ()
             const mockAdapter: DatabaseAdapter = {
                 query: jest.fn().mockImplementation(async (sql: string) => {
                     await new Promise(r => setTimeout(r, Math.random() * 5));
-                    if (sql.includes('hadiths_lexemes') || sql.includes('hadiths_words')) {
+                    if (sql.includes('documents_lexemes') || sql.includes('documents_words')) {
                         return [{ word: 'test', ndoc: 50, ndoc_recent: 10, sim: 0.9 }];
                     }
                     return [{ id: 1, title: 'Result 1' }];

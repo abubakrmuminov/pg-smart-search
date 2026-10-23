@@ -22,14 +22,14 @@ async function runMemoryLeakTest() {
 
     const cache = new MemoryCacheProvider({ maxEntries: 10000 });
     const engine = new TrigramSearchEngine(adapter, {
-        tableName: 'hadiths',
+        tableName: 'documents',
         searchColumns: ['text'],
         ftsColumn: 'search_vector',
         cacheProvider: cache,
         dictionary: {
-            table: 'hadiths_words',
-            deletesTable: 'hadiths_words_deletes',
-            lexemeTable: 'hadiths_lexemes',
+            table: 'documents_words',
+            deletesTable: 'documents_words_deletes',
+            lexemeTable: 'documents_lexemes',
             minNdoc: 2,
             threshold: 0.3,
             frequentNdocThreshold: 2000,
@@ -37,8 +37,8 @@ async function runMemoryLeakTest() {
     });
 
     const queries = [
-        'knowledge', 'believes', 'merciful', 'brother', 'actions', 'intentions', 'hardship',
-        'prayer', 'fasting', 'charity', 'patience', 'pilgrimage', 'mosque', 'prophet'
+        'search', 'database', 'performance', 'indexing', 'cluster', 'engine', 'benchmark',
+        'latency', 'throughput', 'query', 'vector', 'trigram', 'cache', 'document'
     ];
 
     console.log('Priming in-memory cache...');

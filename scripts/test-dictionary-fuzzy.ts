@@ -28,10 +28,10 @@ async function run() {
         // 1. Table & Index Sizes
         const sizeRes = await client.query(`
             SELECT 
-                pg_size_pretty(pg_relation_size('hadiths_words')) as table_size,
-                pg_size_pretty(pg_relation_size('idx_hadiths_words_gin')) as gin_size,
-                pg_size_pretty(pg_relation_size(COALESCE(to_regclass('idx_hadiths_words_gist'), 'hadiths_words'::regclass))) as gist_size,
-                (SELECT count(*) FROM hadiths_words) as total_words;
+                pg_size_pretty(pg_relation_size('documents_words')) as table_size,
+                pg_size_pretty(pg_relation_size('idx_documents_words_gin')) as gin_size,
+                pg_size_pretty(pg_relation_size(COALESCE(to_regclass('idx_documents_words_gist'), 'documents_words'::regclass))) as gist_size,
+                (SELECT count(*) FROM documents_words) as total_words;
         `);
         console.log('\n📊 1. DICTIONARY SIZE & INDEXES:');
         console.table(sizeRes.rows);
@@ -41,7 +41,7 @@ async function run() {
         const ginExplain = await client.query(`
             EXPLAIN (ANALYZE, BUFFERS)
             SELECT word, ndoc, similarity(word, 'psotgres')
-            FROM hadiths_words
+            FROM documents_words
             WHERE word % 'psotgres'
             ORDER BY similarity(word, 'psotgres') DESC, ndoc DESC
             LIMIT 5;
@@ -58,7 +58,7 @@ async function run() {
             const start = performance.now();
             const res = await client.query(`
                 SELECT word, similarity(word, $1) as sim, ndoc
-                FROM hadiths_words
+                FROM documents_words
                 WHERE word % $1
                 ORDER BY similarity(word, $1) DESC, ndoc DESC
                 LIMIT 1;
@@ -82,7 +82,7 @@ async function run() {
             const start = performance.now();
             const res = await client.query(`
                 SELECT word, similarity(word, $1) as sim, ndoc
-                FROM hadiths_words
+                FROM documents_words
                 WHERE word % $1
                 ORDER BY similarity(word, $1) DESC, ndoc DESC
                 LIMIT 1;
@@ -119,7 +119,7 @@ async function run() {
                 // Step 1: Dictionary lookup
                 const dictRes = await client.query(`
                     SELECT word
-                    FROM hadiths_words
+                    FROM documents_words
                     WHERE word % $1
                     ORDER BY similarity(word, $1) DESC, ndoc DESC
                     LIMIT 1;
@@ -132,7 +132,7 @@ async function run() {
                     // Step 2: FTS query on 1M rows
                     const ftsRes = await client.query(`
                         SELECT id, text, ts_rank(search_vector, query) as rank
-                        FROM hadiths, plainto_tsquery('english', $1) query
+                        FROM documents, plainto_tsquery('english', $1) query
                         WHERE search_vector @@ query
                         ORDER BY rank DESC
                         LIMIT 10;
@@ -185,7 +185,7 @@ async function run() {
                 const t0 = performance.now();
                 const dictRes = await client.query(`
                     SELECT word
-                    FROM hadiths_words
+                    FROM documents_words
                     WHERE word % $1
                     ORDER BY similarity(word, $1) DESC, ndoc DESC
                     LIMIT 1;
@@ -196,7 +196,7 @@ async function run() {
                 if (corrected) {
                     const ftsRes = await client.query(`
                         SELECT id, text, ts_rank(search_vector, query) as rank
-                        FROM hadiths, plainto_tsquery('english', $1) query
+                        FROM documents, plainto_tsquery('english', $1) query
                         WHERE search_vector @@ query
                         ORDER BY rank DESC
                         LIMIT 10;

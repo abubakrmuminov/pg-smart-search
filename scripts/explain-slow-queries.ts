@@ -15,14 +15,14 @@ async function main() {
             console.log(`\n============================================================`);
             console.log(`EXPLAIN (ANALYZE, BUFFERS) for FTS '${w}'`);
             console.log(`============================================================`);
-            const ndocRes = await client.query(`SELECT ndoc FROM hadiths_words WHERE word = $1`, [w]);
+            const ndocRes = await client.query(`SELECT ndoc FROM documents_words WHERE word = $1`, [w]);
             console.log(`Word '${w}' ndoc in dictionary: ${ndocRes.rows[0]?.ndoc ?? 'unknown'}`);
 
             const explainSql = `
                 EXPLAIN (ANALYZE, BUFFERS)
                 SELECT id, text,
                        ts_rank(search_vector, websearch_to_tsquery('english', $1), 32) as relevance
-                FROM hadiths
+                FROM documents
                 WHERE search_vector @@ websearch_to_tsquery('english', $1)
                 ORDER BY relevance DESC
                 LIMIT 20;

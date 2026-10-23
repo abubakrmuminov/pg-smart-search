@@ -65,9 +65,9 @@ async function runProfessionalBench() {
         config = require(configPath);
         console.log(pc.green(`✅ Loaded configuration from search-config.js for table: "${config.tableName}"`));
     } catch (err) {
-        console.log(pc.yellow(`⚠️  No search-config.js found in the current directory. Falling back to default bench table: "hadiths"`));
+        console.log(pc.yellow(`⚠️  No search-config.js found in the current directory. Falling back to default bench table: "documents"`));
         config = {
-            tableName: 'hadiths',
+            tableName: 'documents',
             searchColumns: ['text'],
             ftsColumn: 'search_vector'
         };

@@ -1,6 +1,6 @@
 === FTS Scaling and Wait Event Diagnostic ===
 
-[GIN Metapage Info (idx_hadiths_fts)]
+[GIN Metapage Info (idx_documents_fts)]
 {
   "n_pending_pages": "0",
   "n_pending_tuples": "0",

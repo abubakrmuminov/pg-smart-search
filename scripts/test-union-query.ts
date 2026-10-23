@@ -17,7 +17,7 @@ async function main() {
             c.candidates
         FROM unnest($1::text[]) WITH ORDINALITY AS t(tok, ord)
         LEFT JOIN LATERAL (
-            SELECT w.word FROM hadiths_words w
+            SELECT w.word FROM documents_words w
             WHERE w.word = t.tok
             LIMIT 1
         ) exact ON true
@@ -26,7 +26,7 @@ async function main() {
             FROM (
                 (
                     SELECT w2.word, w2.ndoc, similarity(w2.word, t.tok) AS sim
-                    FROM hadiths_words w2
+                    FROM documents_words w2
                     WHERE exact.word IS NULL
                       AND length(t.tok) >= 3
                       AND w2.word % t.tok
@@ -38,7 +38,7 @@ async function main() {
                 UNION
                 (
                     SELECT w3.word, w3.ndoc, similarity(w3.word, t.tok) AS sim
-                    FROM hadiths_words w3
+                    FROM documents_words w3
                     WHERE exact.word IS NULL
                       AND ($3::jsonb ? t.tok)
                       AND w3.word IN (SELECT jsonb_array_elements_text($3::jsonb->t.tok))

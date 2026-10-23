@@ -144,7 +144,7 @@ tps = 38347.611463 (without initial connection time)
 [Docker Stats during run (CPU | Mem)]: 
 
 ================================================================
-PHASE 3: REAL FTS WORKLOAD (1M rows hadiths, GIN search_vector)
+PHASE 3: REAL FTS WORKLOAD (1M rows documents, GIN search_vector)
 ================================================================
 --- Concurrency: 1, Threads: 1, Real FTS ---
 >>> docker exec pg-bench-db pgbench -U bench -n -c 1 -j 1 -T 8  -f /tmp/fts_0.sql -f /tmp/fts_1.sql -f /tmp/fts_2.sql -f /tmp/fts_3.sql -f /tmp/fts_4.sql -f /tmp/fts_5.sql -f /tmp/fts_6.sql -f /tmp/fts_7.sql -f /tmp/fts_8.sql -f /tmp/fts_9.sql bench

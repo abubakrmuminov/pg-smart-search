@@ -83,15 +83,15 @@ async function run() {
     });
 
     const engine = new TrigramSearchEngine(adapter, {
-        tableName: 'hadiths',
+        tableName: 'documents',
         searchColumns: ['text'],
         idColumn: 'id',
         ftsColumn: 'search_vector',
         tier: SearchTier.STANDARD,
         dictionary: {
-            table: 'hadiths_words',
-            deletesTable: 'hadiths_words_deletes',
-            lexemeTable: 'hadiths_lexemes',
+            table: 'documents_words',
+            deletesTable: 'documents_words_deletes',
+            lexemeTable: 'documents_lexemes',
             minNdoc: 2,
         },
     });
@@ -103,11 +103,11 @@ async function run() {
         console.log('🔬 EVALUATION: SYMSPELL SYMMETRIC DELETE (SDK) VS GIN TRIGRAM + OSA ON EDIT-2');
         console.log('='.repeat(80));
 
-        // Ensure hadiths_words_deletes table exists
+        // Ensure documents_words_deletes table exists
         await client.query(`
-            CREATE TABLE IF NOT EXISTS hadiths_words_deletes AS
+            CREATE TABLE IF NOT EXISTS documents_words_deletes AS
             WITH words AS (
-                SELECT word, ndoc FROM hadiths_words WHERE length(word) >= 3
+                SELECT word, ndoc FROM documents_words WHERE length(word) >= 3
             ),
             deletions AS (
                 SELECT word as delete_variant, word, ndoc FROM words
@@ -124,18 +124,18 @@ async function run() {
             FROM deletions
             WHERE length(delete_variant) >= 2;
 
-            CREATE INDEX IF NOT EXISTS idx_hadiths_words_del ON hadiths_words_deletes (delete_variant);
+            CREATE INDEX IF NOT EXISTS idx_documents_words_del ON documents_words_deletes (delete_variant);
         `);
 
-        const allWordsRes = await client.query('SELECT word FROM hadiths_words;');
+        const allWordsRes = await client.query('SELECT word FROM documents_words;');
         const dictWords = new Set<string>(allWordsRes.rows.map(r => r.word.toLowerCase()));
 
         console.log(`Dictionary contains ${dictWords.size} words.`);
-        console.log('Sampling words from hadiths_words (length >= 5, ndoc >= 5)...');
+        console.log('Sampling words from documents_words (length >= 5, ndoc >= 5)...');
 
         const sampledWordsRes = await client.query(`
             SELECT word, ndoc
-            FROM hadiths_words
+            FROM documents_words
             WHERE length(word) >= 5 AND ndoc >= 5
             ORDER BY md5(word || 'seed2026')
             LIMIT 2500;
@@ -229,7 +229,7 @@ async function run() {
                 const threshold = s.typo.length <= 6 ? 0.2 : 0.3;
                 const ginRes = await client.query<{ word: string; ndoc: number; sim: number }>(
                     `SELECT word, ndoc, similarity(word, $1) as sim
-                     FROM hadiths_words
+                     FROM documents_words
                      WHERE word % $1 AND abs(length(word) - length($1)) <= 2 AND ndoc >= 2
                      ORDER BY similarity(word, $1) DESC
                      LIMIT 30`,

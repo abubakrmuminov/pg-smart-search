@@ -9,11 +9,11 @@ Limit  (cost=22219.31..22219.36 rows=20 width=48) (actual time=6860.515..6860.52
         Sort Key: (ts_rank(search_vector, '''polic'''::tsquery)) DESC
         Sort Method: top-N heapsort  Memory: 27kB
         Buffers: shared hit=4 read=11993
-        ->  Bitmap Heap Scan on hadiths  (cost=246.31..21308.38 rows=34233 width=48) (actual time=55.989..6796.559 rows=33214 loops=1)
+        ->  Bitmap Heap Scan on documents  (cost=246.31..21308.38 rows=34233 width=48) (actual time=55.989..6796.559 rows=33214 loops=1)
               Recheck Cond: (search_vector @@ '''polic'''::tsquery)
               Heap Blocks: exact=11981
               Buffers: shared hit=1 read=11993
-              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..237.75 rows=34233 width=0) (actual time=48.241..48.242 rows=33214 loops=1)
+              ->  Bitmap Index Scan on idx_documents_fts  (cost=0.00..237.75 rows=34233 width=0) (actual time=48.241..48.242 rows=33214 loops=1)
                     Index Cond: (search_vector @@ '''polic'''::tsquery)
                     Buffers: shared hit=1 read=12
 Planning:
@@ -28,11 +28,11 @@ Limit  (cost=14209.25..14209.30 rows=20 width=48) (actual time=1258.668..1258.67
         Sort Key: (ts_rank(search_vector, '''govern'''::tsquery)) DESC
         Sort Method: top-N heapsort  Memory: 27kB
         Buffers: shared hit=2742 read=2283
-        ->  Bitmap Heap Scan on hadiths  (cost=61.21..14027.43 rows=6833 width=48) (actual time=11.693..1244.833 rows=6914 loops=1)
+        ->  Bitmap Heap Scan on documents  (cost=61.21..14027.43 rows=6833 width=48) (actual time=11.693..1244.833 rows=6914 loops=1)
               Recheck Cond: (search_vector @@ '''govern'''::tsquery)
               Heap Blocks: exact=5018
               Buffers: shared hit=2742 read=2283
-              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..59.50 rows=6833 width=0) (actual time=9.199..9.200 rows=6914 loops=1)
+              ->  Bitmap Index Scan on idx_documents_fts  (cost=0.00..59.50 rows=6833 width=0) (actual time=9.199..9.200 rows=6914 loops=1)
                     Index Cond: (search_vector @@ '''govern'''::tsquery)
                     Buffers: shared hit=2 read=5
 Planning:
@@ -47,11 +47,11 @@ Limit  (cost=18287.89..18287.94 rows=20 width=48) (actual time=1604.935..1604.94
         Sort Key: (ts_rank(search_vector, '''australia'''::tsquery)) DESC
         Sort Method: top-N heapsort  Memory: 27kB
         Buffers: shared hit=5046 read=2370
-        ->  Bitmap Heap Scan on hadiths  (cost=93.43..17984.54 rows=11400 width=48) (actual time=13.097..1587.473 rows=11428 loops=1)
+        ->  Bitmap Heap Scan on documents  (cost=93.43..17984.54 rows=11400 width=48) (actual time=13.097..1587.473 rows=11428 loops=1)
               Recheck Cond: (search_vector @@ '''australia'''::tsquery)
               Heap Blocks: exact=7408
               Buffers: shared hit=5046 read=2370
-              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..90.58 rows=11400 width=0) (actual time=10.611..10.611 rows=11428 loops=1)
+              ->  Bitmap Index Scan on idx_documents_fts  (cost=0.00..90.58 rows=11400 width=0) (actual time=10.611..10.611 rows=11428 loops=1)
                     Index Cond: (search_vector @@ '''australia'''::tsquery)
                     Buffers: shared hit=2 read=6
 Planning:
@@ -66,11 +66,11 @@ Limit  (cost=19644.97..19645.02 rows=20 width=48) (actual time=1277.803..1277.81
         Sort Key: (ts_rank(search_vector, '''court'''::tsquery)) DESC
         Sort Method: top-N heapsort  Memory: 27kB
         Buffers: shared hit=8104 read=1817
-        ->  Bitmap Heap Scan on hadiths  (cost=110.33..19276.88 rows=13833 width=48) (actual time=20.747..1262.954 rows=15058 loops=1)
+        ->  Bitmap Heap Scan on documents  (cost=110.33..19276.88 rows=13833 width=48) (actual time=20.747..1262.954 rows=15058 loops=1)
               Recheck Cond: (search_vector @@ '''court'''::tsquery)
               Heap Blocks: exact=9912
               Buffers: shared hit=8104 read=1817
-              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..106.87 rows=13833 width=0) (actual time=16.500..16.500 rows=15058 loops=1)
+              ->  Bitmap Index Scan on idx_documents_fts  (cost=0.00..106.87 rows=13833 width=0) (actual time=16.500..16.500 rows=15058 loops=1)
                     Index Cond: (search_vector @@ '''court'''::tsquery)
                     Buffers: shared hit=3 read=6
 Planning:
@@ -85,11 +85,11 @@ Limit  (cost=21318.48..21318.53 rows=20 width=48) (actual time=480.698..480.705 
         Sort Key: (ts_rank(search_vector, '''council'''::tsquery)) DESC
         Sort Method: top-N heapsort  Memory: 27kB
         Buffers: shared hit=8399 read=637
-        ->  Bitmap Heap Scan on hadiths  (cost=140.18..20820.00 rows=18733 width=48) (actual time=36.838..471.919 rows=17821 loops=1)
+        ->  Bitmap Heap Scan on documents  (cost=140.18..20820.00 rows=18733 width=48) (actual time=36.838..471.919 rows=17821 loops=1)
               Recheck Cond: (search_vector @@ '''council'''::tsquery)
               Heap Blocks: exact=9026
               Buffers: shared hit=8399 read=637
-              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..135.50 rows=18733 width=0) (actual time=33.707..33.708 rows=17821 loops=1)
+              ->  Bitmap Index Scan on idx_documents_fts  (cost=0.00..135.50 rows=18733 width=0) (actual time=33.707..33.708 rows=17821 loops=1)
                     Index Cond: (search_vector @@ '''council'''::tsquery)
                     Buffers: shared hit=3 read=7
 Planning:
@@ -104,11 +104,11 @@ Limit  (cost=16880.40..16880.45 rows=20 width=48) (actual time=226.332..226.338 
         Sort Key: (ts_rank(search_vector, '''hospit'''::tsquery)) DESC
         Sort Method: top-N heapsort  Memory: 27kB
         Buffers: shared hit=6560 read=320
-        ->  Bitmap Heap Scan on hadiths  (cost=79.33..16627.61 rows=9500 width=48) (actual time=11.710..221.831 rows=8898 loops=1)
+        ->  Bitmap Heap Scan on documents  (cost=79.33..16627.61 rows=9500 width=48) (actual time=11.710..221.831 rows=8898 loops=1)
               Recheck Cond: (search_vector @@ '''hospit'''::tsquery)
               Heap Blocks: exact=6872
               Buffers: shared hit=6560 read=320
-              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..76.96 rows=9500 width=0) (actual time=9.334..9.334 rows=8898 loops=1)
+              ->  Bitmap Index Scan on idx_documents_fts  (cost=0.00..76.96 rows=9500 width=0) (actual time=9.334..9.334 rows=8898 loops=1)
                     Index Cond: (search_vector @@ '''hospit'''::tsquery)
                     Buffers: shared hit=3 read=5
 Planning:
@@ -123,11 +123,11 @@ Limit  (cost=14597.60..14597.65 rows=20 width=48) (actual time=124.342..124.349 
         Sort Key: (ts_rank(search_vector, '''minist'''::tsquery)) DESC
         Sort Method: top-N heapsort  Memory: 27kB
         Buffers: shared hit=5434 read=133
-        ->  Bitmap Heap Scan on hadiths  (cost=62.96..14406.88 rows=7167 width=48) (actual time=7.370..120.694 rows=7351 loops=1)
+        ->  Bitmap Heap Scan on documents  (cost=62.96..14406.88 rows=7167 width=48) (actual time=7.370..120.694 rows=7351 loops=1)
               Recheck Cond: (search_vector @@ '''minist'''::tsquery)
               Heap Blocks: exact=5560
               Buffers: shared hit=5434 read=133
-              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..61.17 rows=7167 width=0) (actual time=6.099..6.099 rows=7351 loops=1)
+              ->  Bitmap Index Scan on idx_documents_fts  (cost=0.00..61.17 rows=7167 width=0) (actual time=6.099..6.099 rows=7351 loops=1)
                     Index Cond: (search_vector @@ '''minist'''::tsquery)
                     Buffers: shared hit=3 read=4
 Planning:
@@ -142,11 +142,11 @@ Limit  (cost=16537.73..16537.78 rows=20 width=48) (actual time=117.212..117.221 
         Sort Key: (ts_rank(search_vector, '''health'''::tsquery)) DESC
         Sort Method: top-N heapsort  Memory: 27kB
         Buffers: shared hit=6919 read=132
-        ->  Bitmap Heap Scan on hadiths  (cost=77.23..16295.58 rows=9100 width=48) (actual time=15.552..113.591 rows=9458 loops=1)
+        ->  Bitmap Heap Scan on documents  (cost=77.23..16295.58 rows=9100 width=48) (actual time=15.552..113.591 rows=9458 loops=1)
               Recheck Cond: (search_vector @@ '''health'''::tsquery)
               Heap Blocks: exact=7043
               Buffers: shared hit=6919 read=132
-              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..74.96 rows=9100 width=0) (actual time=13.521..13.521 rows=9458 loops=1)
+              ->  Bitmap Index Scan on idx_documents_fts  (cost=0.00..74.96 rows=9100 width=0) (actual time=13.521..13.521 rows=9458 loops=1)
                     Index Cond: (search_vector @@ '''health'''::tsquery)
                     Buffers: shared hit=3 read=5
 Planning:

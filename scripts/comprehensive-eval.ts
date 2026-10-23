@@ -103,7 +103,7 @@ async function run() {
                 similarity(w.word, 'securty') as similarity,
                 levenshtein(w.word, 'securty') as lev,
                 (similarity(w.word, 'securty') + 0.05 * ln(greatest(w.ndoc, 1))) as freq_weighted_score
-            FROM hadiths_words w
+            FROM documents_words w
             WHERE w.word IN ('secur', 'security', 'secure')
             ORDER BY similarity DESC;
         `);
@@ -112,7 +112,7 @@ async function run() {
         console.log('\nTop 5 candidates for "securty" with pure similarity:');
         const pureSim = await client.query(`
             SELECT word, ndoc, similarity(word, 'securty') as sim
-            FROM hadiths_words
+            FROM documents_words
             WHERE word % 'securty'
             ORDER BY similarity(word, 'securty') DESC, ndoc DESC
             LIMIT 5;
@@ -123,7 +123,7 @@ async function run() {
         const freqSim = await client.query(`
             SELECT word, ndoc, similarity(word, 'securty') as sim,
                    (similarity(word, 'securty') + 0.05 * ln(greatest(ndoc, 1))) as weighted_score
-            FROM hadiths_words
+            FROM documents_words
             WHERE word % 'securty'
             ORDER BY (similarity(word, 'securty') + 0.05 * ln(greatest(ndoc, 1))) DESC
             LIMIT 5;
@@ -131,7 +131,7 @@ async function run() {
         console.table(freqSim.rows);
 
         console.log('\n' + '='.repeat(80));
-        console.log('2. EVALUATING NDOC >= 2 FILTER ON DICTIONARY (EN: hadiths_words)');
+        console.log('2. EVALUATING NDOC >= 2 FILTER ON DICTIONARY (EN: documents_words)');
         console.log('='.repeat(80));
 
         const dictStats = await client.query(`
@@ -139,12 +139,12 @@ async function run() {
                 COUNT(*) as total_words,
                 COUNT(*) FILTER (WHERE ndoc >= 2) as words_ndoc_gte_2,
                 COUNT(*) FILTER (WHERE ndoc = 1) as hapax_legomena
-            FROM hadiths_words;
+            FROM documents_words;
         `);
         console.log('Dictionary size stats:', dictStats.rows[0]);
 
         console.log('\n' + '='.repeat(80));
-        console.log('3. 500-WORD HONEST EVALUATION ON HADITHS (EN, 1M ROWS)');
+        console.log('3. 500-WORD HONEST EVALUATION ON DOCUMENTS (EN, 1M ROWS)');
         console.log('='.repeat(80));
 
         // Sample 500 documents and a word >= 5 chars from each document
@@ -153,7 +153,7 @@ async function run() {
             SELECT h.id as doc_id, h.text as doc_text, w.word
             FROM (
                 SELECT id, text 
-                FROM hadiths 
+                FROM documents 
                 TABLESAMPLE SYSTEM(1) 
                 WHERE length(text) > 30 
                 LIMIT 1500
@@ -164,7 +164,7 @@ async function run() {
                 WHERE length(word) >= 5
                 LIMIT 1
             ) w
-            JOIN hadiths_words hw ON hw.word = w.word
+            JOIN documents_words hw ON hw.word = w.word
             LIMIT 500;
         `);
 
@@ -241,7 +241,7 @@ async function run() {
                 // Check end-to-end: is the document in top 20 of FTS for suggested query?
                 const ftsCheck = await client.query(`
                     SELECT 1 
-                    FROM hadiths, plainto_tsquery('english', $1) q
+                    FROM documents, plainto_tsquery('english', $1) q
                     WHERE search_vector @@ q
                     ORDER BY ts_rank(search_vector, q) DESC
                     LIMIT 20;
@@ -251,7 +251,7 @@ async function run() {
                 const ftsDocCheck = await client.query(`
                     WITH top20 AS (
                         SELECT id
-                        FROM hadiths, plainto_tsquery('english', $1) q
+                        FROM documents, plainto_tsquery('english', $1) q
                         WHERE search_vector @@ q
                         ORDER BY ts_rank(search_vector, q) DESC
                         LIMIT 20
@@ -270,7 +270,7 @@ async function run() {
         console.log('\nEvaluating Option A: Standard (similarity DESC, ndoc DESC)...');
         const resA = await runTest('Standard (sim DESC, ndoc DESC)', async (typo) => {
             const r = await client.query(`
-                SELECT word FROM hadiths_words
+                SELECT word FROM documents_words
                 WHERE word % $1
                 ORDER BY similarity(word, $1) DESC, ndoc DESC
                 LIMIT 1;
@@ -281,7 +281,7 @@ async function run() {
         console.log('Evaluating Option B: Freq-Weighted (sim + 0.05*ln(ndoc) DESC)...');
         const resB = await runTest('Freq-Weighted (sim + 0.05*ln(ndoc))', async (typo) => {
             const r = await client.query(`
-                SELECT word FROM hadiths_words
+                SELECT word FROM documents_words
                 WHERE word % $1
                 ORDER BY (similarity(word, $1) + 0.05 * ln(greatest(ndoc, 1))) DESC
                 LIMIT 1;
@@ -292,7 +292,7 @@ async function run() {
         console.log('Evaluating Option C: Freq-Weighted + ndoc >= 2 filter...');
         const resC = await runTest('Freq-Weighted (ndoc >= 2)', async (typo) => {
             const r = await client.query(`
-                SELECT word FROM hadiths_words
+                SELECT word FROM documents_words
                 WHERE word % $1 AND ndoc >= 2
                 ORDER BY (similarity(word, $1) + 0.05 * ln(greatest(ndoc, 1))) DESC
                 LIMIT 1;
@@ -303,7 +303,7 @@ async function run() {
         console.log('Evaluating Option D: Freq-Weighted + Levenshtein tie-breaker...');
         const resD = await runTest('Freq-Weighted + Levenshtein tie', async (typo) => {
             const r = await client.query(`
-                SELECT word FROM hadiths_words
+                SELECT word FROM documents_words
                 WHERE word % $1
                 ORDER BY (similarity(word, $1) + 0.05 * ln(greatest(ndoc, 1))) DESC, levenshtein(word, $1) ASC
                 LIMIT 1;
@@ -531,7 +531,7 @@ async function run() {
             const t0 = performance.now();
             await client.query(`
                 SELECT id, text, ts_rank(search_vector, q) as rank
-                FROM hadiths, plainto_tsquery('english', 'police') q
+                FROM documents, plainto_tsquery('english', 'police') q
                 WHERE search_vector @@ q
                 ORDER BY rank DESC
                 LIMIT 20;
@@ -546,7 +546,7 @@ async function run() {
             const t0 = performance.now();
             await client.query(`
                 SELECT id, text
-                FROM hadiths, plainto_tsquery('english', 'police') q
+                FROM documents, plainto_tsquery('english', 'police') q
                 WHERE search_vector @@ q
                 ORDER BY id DESC
                 LIMIT 20;
@@ -560,7 +560,7 @@ async function run() {
         await client.query(`
             PREPARE fts_police AS
             SELECT id, text, ts_rank(search_vector, q) as rank
-            FROM hadiths, plainto_tsquery('english', 'police') q
+            FROM documents, plainto_tsquery('english', 'police') q
             WHERE search_vector @@ q
             ORDER BY rank DESC
             LIMIT 20;
@@ -576,7 +576,7 @@ async function run() {
         const explainAnalyze = await client.query(`
             EXPLAIN (ANALYZE, BUFFERS, TIMING)
             SELECT id, text, ts_rank(search_vector, q) as rank
-            FROM hadiths, plainto_tsquery('english', 'police') q
+            FROM documents, plainto_tsquery('english', 'police') q
             WHERE search_vector @@ q
             ORDER BY rank DESC
             LIMIT 20;
@@ -589,7 +589,7 @@ async function run() {
         const t0Fts = performance.now();
         await client.query(`
             SELECT id, text, ts_rank(search_vector, q) as rank
-            FROM hadiths, plainto_tsquery('english', 'police') q
+            FROM documents, plainto_tsquery('english', 'police') q
             WHERE search_vector @@ q
             ORDER BY rank DESC
             LIMIT 20;
@@ -599,7 +599,7 @@ async function run() {
         const t0Ilike = performance.now();
         await client.query(`
             SELECT id, text
-            FROM hadiths
+            FROM documents
             WHERE text ILIKE '%police%'
             LIMIT 20;
         `);

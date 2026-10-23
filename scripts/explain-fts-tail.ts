@@ -24,7 +24,7 @@ async function main() {
         const explainSql = `
             EXPLAIN (ANALYZE, BUFFERS)
             SELECT id, text, ts_rank(search_vector, plainto_tsquery('english', $1)) as rank
-            FROM hadiths
+            FROM documents
             WHERE search_vector @@ plainto_tsquery('english', $1)
             ORDER BY rank DESC
             LIMIT 20;

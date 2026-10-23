@@ -44,42 +44,42 @@
       "sqlCallsPerSearch": 3.12,
       "pgStatStatements": [
         {
-          "query": "SELECT * \n            FROM \"hadiths\"\n            WHERE (\"text\" ILIKE $4 || $1 || $5)\n            ORDER BY \"id\" ASC\n            LIMIT $2 OFFSET $3",
+          "query": "SELECT * \n            FROM \"documents\"\n            WHERE (\"text\" ILIKE $4 || $1 || $5)\n            ORDER BY \"id\" ASC\n            LIMIT $2 OFFSET $3",
           "calls": "3259",
           "total_ms": "8887.85",
           "mean_ms": "2.73",
           "rows": "20463"
         },
         {
-          "query": "SELECT *,\n                       ts_rank(\"search_vector\", websearch_to_tsquery($4, $1), $5) as relevance\n                       \n                FROM \"hadiths\"\n                WHERE (\"search_vector\") @@ websearch_to_tsquery($6, $1) \n                ORDER BY relevance DESC\n                LIMIT $2 OFFSET $3",
+          "query": "SELECT *,\n                       ts_rank(\"search_vector\", websearch_to_tsquery($4, $1), $5) as relevance\n                       \n                FROM \"documents\"\n                WHERE (\"search_vector\") @@ websearch_to_tsquery($6, $1) \n                ORDER BY relevance DESC\n                LIMIT $2 OFFSET $3",
           "calls": "6075",
           "total_ms": "2927.45",
           "mean_ms": "0.48",
           "rows": "52524"
         },
         {
-          "query": "SELECT *,\n                       $4 as relevance\n                       \n                FROM \"hadiths\"\n                WHERE (\"search_vector\") @@ websearch_to_tsquery($5, $1) \n                ORDER BY (\"id\" + $6) DESC\n                LIMIT $2 OFFSET $3",
+          "query": "SELECT *,\n                       $4 as relevance\n                       \n                FROM \"documents\"\n                WHERE (\"search_vector\") @@ websearch_to_tsquery($5, $1) \n                ORDER BY (\"id\" + $6) DESC\n                LIMIT $2 OFFSET $3",
           "calls": "351",
           "total_ms": "2301.67",
           "mean_ms": "6.56",
           "rows": "7371"
         },
         {
-          "query": "SELECT word, ndoc, similarity(word, $1) as sim\n                             FROM \"hadiths_words\"\n                             WHERE word % $1 AND similarity(word, $1) >= $3 AND abs(length(word) - length($1)) <= $4 AND ndoc >= $2\n                             ORDER BY similarity(word, $1) DESC\n                             LIMIT $5",
+          "query": "SELECT word, ndoc, similarity(word, $1) as sim\n                             FROM \"documents_words\"\n                             WHERE word % $1 AND similarity(word, $1) >= $3 AND abs(length(word) - length($1)) <= $4 AND ndoc >= $2\n                             ORDER BY similarity(word, $1) DESC\n                             LIMIT $5",
           "calls": "1395",
           "total_ms": "330.44",
           "mean_ms": "0.24",
           "rows": "2477"
         },
         {
-          "query": "SELECT DISTINCT word, ndoc \n                             FROM \"hadiths_words_deletes\" \n                             WHERE delete_variant = ANY($1::text[]) AND ndoc >= $2",
+          "query": "SELECT DISTINCT word, ndoc \n                             FROM \"documents_words_deletes\" \n                             WHERE delete_variant = ANY($1::text[]) AND ndoc >= $2",
           "calls": "3247",
           "total_ms": "317.08",
           "mean_ms": "0.10",
           "rows": "8559"
         },
         {
-          "query": "SELECT *,\n                           $4 as relevance\n                           \n                    FROM \"hadiths\"\n                    WHERE (\"search_vector\") @@ websearch_to_tsquery($5, $1)  AND \"id\" > (SELECT coalesce(max(\"id\"), $6) - $7 FROM \"hadiths\")\n                    ORDER BY \"id\" DESC\n                    LIMIT $2 OFFSET $3",
+          "query": "SELECT *,\n                           $4 as relevance\n                           \n                    FROM \"documents\"\n                    WHERE (\"search_vector\") @@ websearch_to_tsquery($5, $1)  AND \"id\" > (SELECT coalesce(max(\"id\"), $6) - $7 FROM \"documents\")\n                    ORDER BY \"id\" DESC\n                    LIMIT $2 OFFSET $3",
           "calls": "23",
           "total_ms": "12.97",
           "mean_ms": "0.56",
@@ -93,7 +93,7 @@
           "rows": "385"
         },
         {
-          "query": "SELECT q.tok, q.lex, COALESCE(l.ndoc, $3)::int as ndoc, COALESCE(l.ndoc_recent, $4)::int as ndoc_recent\n                     FROM (SELECT tok, (tsvector_to_array(to_tsvector($2::regconfig, tok)))[$5] as lex FROM unnest($1::text[]) as tok) q\n                     LEFT JOIN \"hadiths_lexemes\" l ON l.lexeme = q.lex",
+          "query": "SELECT q.tok, q.lex, COALESCE(l.ndoc, $3)::int as ndoc, COALESCE(l.ndoc_recent, $4)::int as ndoc_recent\n                     FROM (SELECT tok, (tsvector_to_array(to_tsvector($2::regconfig, tok)))[$5] as lex FROM unnest($1::text[]) as tok) q\n                     LEFT JOIN \"documents_lexemes\" l ON l.lexeme = q.lex",
           "calls": "5",
           "total_ms": "0.55",
           "mean_ms": "0.11",
@@ -268,42 +268,42 @@
       "sqlCallsPerSearch": 3.13,
       "pgStatStatements": [
         {
-          "query": "SELECT * \n            FROM \"hadiths\"\n            WHERE (\"text\" ILIKE $4 || $1 || $5)\n            ORDER BY \"id\" ASC\n            LIMIT $2 OFFSET $3",
+          "query": "SELECT * \n            FROM \"documents\"\n            WHERE (\"text\" ILIKE $4 || $1 || $5)\n            ORDER BY \"id\" ASC\n            LIMIT $2 OFFSET $3",
           "calls": "17271",
           "total_ms": "79259.79",
           "mean_ms": "4.59",
           "rows": "108448"
         },
         {
-          "query": "SELECT *,\n                       ts_rank(\"search_vector\", websearch_to_tsquery($4, $1), $5) as relevance\n                       \n                FROM \"hadiths\"\n                WHERE (\"search_vector\") @@ websearch_to_tsquery($6, $1) \n                ORDER BY relevance DESC\n                LIMIT $2 OFFSET $3",
+          "query": "SELECT *,\n                       ts_rank(\"search_vector\", websearch_to_tsquery($4, $1), $5) as relevance\n                       \n                FROM \"documents\"\n                WHERE (\"search_vector\") @@ websearch_to_tsquery($6, $1) \n                ORDER BY relevance DESC\n                LIMIT $2 OFFSET $3",
           "calls": "32361",
           "total_ms": "25944.16",
           "mean_ms": "0.80",
           "rows": "281096"
         },
         {
-          "query": "SELECT *,\n                       $4 as relevance\n                       \n                FROM \"hadiths\"\n                WHERE (\"search_vector\") @@ websearch_to_tsquery($5, $1) \n                ORDER BY (\"id\" + $6) DESC\n                LIMIT $2 OFFSET $3",
+          "query": "SELECT *,\n                       $4 as relevance\n                       \n                FROM \"documents\"\n                WHERE (\"search_vector\") @@ websearch_to_tsquery($5, $1) \n                ORDER BY (\"id\" + $6) DESC\n                LIMIT $2 OFFSET $3",
           "calls": "1826",
           "total_ms": "22313.64",
           "mean_ms": "12.22",
           "rows": "38346"
         },
         {
-          "query": "SELECT word, ndoc, similarity(word, $1) as sim\n                             FROM \"hadiths_words\"\n                             WHERE word % $1 AND similarity(word, $1) >= $3 AND abs(length(word) - length($1)) <= $4 AND ndoc >= $2\n                             ORDER BY similarity(word, $1) DESC\n                             LIMIT $5",
+          "query": "SELECT word, ndoc, similarity(word, $1) as sim\n                             FROM \"documents_words\"\n                             WHERE word % $1 AND similarity(word, $1) >= $3 AND abs(length(word) - length($1)) <= $4 AND ndoc >= $2\n                             ORDER BY similarity(word, $1) DESC\n                             LIMIT $5",
           "calls": "7364",
           "total_ms": "2644.50",
           "mean_ms": "0.36",
           "rows": "12971"
         },
         {
-          "query": "SELECT DISTINCT word, ndoc \n                             FROM \"hadiths_words_deletes\" \n                             WHERE delete_variant = ANY($1::text[]) AND ndoc >= $2",
+          "query": "SELECT DISTINCT word, ndoc \n                             FROM \"documents_words_deletes\" \n                             WHERE delete_variant = ANY($1::text[]) AND ndoc >= $2",
           "calls": "17217",
           "total_ms": "1986.57",
           "mean_ms": "0.12",
           "rows": "45650"
         },
         {
-          "query": "SELECT *,\n                           $4 as relevance\n                           \n                    FROM \"hadiths\"\n                    WHERE (\"search_vector\") @@ websearch_to_tsquery($5, $1)  AND \"id\" > (SELECT coalesce(max(\"id\"), $6) - $7 FROM \"hadiths\")\n                    ORDER BY \"id\" DESC\n                    LIMIT $2 OFFSET $3",
+          "query": "SELECT *,\n                           $4 as relevance\n                           \n                    FROM \"documents\"\n                    WHERE (\"search_vector\") @@ websearch_to_tsquery($5, $1)  AND \"id\" > (SELECT coalesce(max(\"id\"), $6) - $7 FROM \"documents\")\n                    ORDER BY \"id\" DESC\n                    LIMIT $2 OFFSET $3",
           "calls": "124",
           "total_ms": "97.53",
           "mean_ms": "0.79",
@@ -486,42 +486,42 @@
       "sqlCallsPerSearch": 3.1,
       "pgStatStatements": [
         {
-          "query": "SELECT * \n            FROM \"hadiths\"\n            WHERE (\"text\" ILIKE $4 || $1 || $5)\n            ORDER BY \"id\" ASC\n            LIMIT $2 OFFSET $3",
+          "query": "SELECT * \n            FROM \"documents\"\n            WHERE (\"text\" ILIKE $4 || $1 || $5)\n            ORDER BY \"id\" ASC\n            LIMIT $2 OFFSET $3",
           "calls": "21536",
           "total_ms": "190159.64",
           "mean_ms": "8.83",
           "rows": "133170"
         },
         {
-          "query": "SELECT *,\n                       $4 as relevance\n                       \n                FROM \"hadiths\"\n                WHERE (\"search_vector\") @@ websearch_to_tsquery($5, $1) \n                ORDER BY (\"id\" + $6) DESC\n                LIMIT $2 OFFSET $3",
+          "query": "SELECT *,\n                       $4 as relevance\n                       \n                FROM \"documents\"\n                WHERE (\"search_vector\") @@ websearch_to_tsquery($5, $1) \n                ORDER BY (\"id\" + $6) DESC\n                LIMIT $2 OFFSET $3",
           "calls": "2356",
           "total_ms": "78888.40",
           "mean_ms": "33.48",
           "rows": "49476"
         },
         {
-          "query": "SELECT *,\n                       ts_rank(\"search_vector\", websearch_to_tsquery($4, $1), $5) as relevance\n                       \n                FROM \"hadiths\"\n                WHERE (\"search_vector\") @@ websearch_to_tsquery($6, $1) \n                ORDER BY relevance DESC\n                LIMIT $2 OFFSET $3",
+          "query": "SELECT *,\n                       ts_rank(\"search_vector\", websearch_to_tsquery($4, $1), $5) as relevance\n                       \n                FROM \"documents\"\n                WHERE (\"search_vector\") @@ websearch_to_tsquery($6, $1) \n                ORDER BY relevance DESC\n                LIMIT $2 OFFSET $3",
           "calls": "39924",
           "total_ms": "76422.73",
           "mean_ms": "1.91",
           "rows": "342524"
         },
         {
-          "query": "SELECT word, ndoc, similarity(word, $1) as sim\n                             FROM \"hadiths_words\"\n                             WHERE word % $1 AND similarity(word, $1) >= $3 AND abs(length(word) - length($1)) <= $4 AND ndoc >= $2\n                             ORDER BY similarity(word, $1) DESC\n                             LIMIT $5",
+          "query": "SELECT word, ndoc, similarity(word, $1) as sim\n                             FROM \"documents_words\"\n                             WHERE word % $1 AND similarity(word, $1) >= $3 AND abs(length(word) - length($1)) <= $4 AND ndoc >= $2\n                             ORDER BY similarity(word, $1) DESC\n                             LIMIT $5",
           "calls": "9206",
           "total_ms": "7709.32",
           "mean_ms": "0.84",
           "rows": "16115"
         },
         {
-          "query": "SELECT DISTINCT word, ndoc \n                             FROM \"hadiths_words_deletes\" \n                             WHERE delete_variant = ANY($1::text[]) AND ndoc >= $2",
+          "query": "SELECT DISTINCT word, ndoc \n                             FROM \"documents_words_deletes\" \n                             WHERE delete_variant = ANY($1::text[]) AND ndoc >= $2",
           "calls": "21460",
           "total_ms": "4569.21",
           "mean_ms": "0.21",
           "rows": "57145"
         },
         {
-          "query": "SELECT *,\n                           $4 as relevance\n                           \n                    FROM \"hadiths\"\n                    WHERE (\"search_vector\") @@ websearch_to_tsquery($5, $1)  AND \"id\" > (SELECT coalesce(max(\"id\"), $6) - $7 FROM \"hadiths\")\n                    ORDER BY \"id\" DESC\n                    LIMIT $2 OFFSET $3",
+          "query": "SELECT *,\n                           $4 as relevance\n                           \n                    FROM \"documents\"\n                    WHERE (\"search_vector\") @@ websearch_to_tsquery($5, $1)  AND \"id\" > (SELECT coalesce(max(\"id\"), $6) - $7 FROM \"documents\")\n                    ORDER BY \"id\" DESC\n                    LIMIT $2 OFFSET $3",
           "calls": "156",
           "total_ms": "304.01",
           "mean_ms": "1.95",
@@ -535,7 +535,7 @@
           "rows": "2663"
         },
         {
-          "query": "SELECT q.tok, q.lex, COALESCE(l.ndoc, $3)::int as ndoc, COALESCE(l.ndoc_recent, $4)::int as ndoc_recent\n                     FROM (SELECT tok, (tsvector_to_array(to_tsvector($2::regconfig, tok)))[$5] as lex FROM unnest($1::text[]) as tok) q\n                     LEFT JOIN \"hadiths_lexemes\" l ON l.lexeme = q.lex",
+          "query": "SELECT q.tok, q.lex, COALESCE(l.ndoc, $3)::int as ndoc, COALESCE(l.ndoc_recent, $4)::int as ndoc_recent\n                     FROM (SELECT tok, (tsvector_to_array(to_tsvector($2::regconfig, tok)))[$5] as lex FROM unnest($1::text[]) as tok) q\n                     LEFT JOIN \"documents_lexemes\" l ON l.lexeme = q.lex",
           "calls": "1",
           "total_ms": "0.09",
           "mean_ms": "0.09",
@@ -711,35 +711,35 @@
       "sqlCallsPerSearch": 3.13,
       "pgStatStatements": [
         {
-          "query": "SELECT * \n            FROM \"hadiths\"\n            WHERE (\"text\" ILIKE $4 || $1 || $5)\n            ORDER BY \"id\" ASC\n            LIMIT $2 OFFSET $3",
+          "query": "SELECT * \n            FROM \"documents\"\n            WHERE (\"text\" ILIKE $4 || $1 || $5)\n            ORDER BY \"id\" ASC\n            LIMIT $2 OFFSET $3",
           "calls": "16546",
           "total_ms": "143717.85",
           "mean_ms": "8.69",
           "rows": "102900"
         },
         {
-          "query": "SELECT *,\n                       $4 as relevance\n                       \n                FROM \"hadiths\"\n                WHERE (\"search_vector\") @@ websearch_to_tsquery($5, $1) \n                ORDER BY (\"id\" + $6) DESC\n                LIMIT $2 OFFSET $3",
+          "query": "SELECT *,\n                       $4 as relevance\n                       \n                FROM \"documents\"\n                WHERE (\"search_vector\") @@ websearch_to_tsquery($5, $1) \n                ORDER BY (\"id\" + $6) DESC\n                LIMIT $2 OFFSET $3",
           "calls": "1794",
           "total_ms": "60464.52",
           "mean_ms": "33.70",
           "rows": "37674"
         },
         {
-          "query": "SELECT *,\n                       ts_rank(\"search_vector\", websearch_to_tsquery($4, $1), $5) as relevance\n                       \n                FROM \"hadiths\"\n                WHERE (\"search_vector\") @@ websearch_to_tsquery($6, $1) \n                ORDER BY relevance DESC\n                LIMIT $2 OFFSET $3",
+          "query": "SELECT *,\n                       ts_rank(\"search_vector\", websearch_to_tsquery($4, $1), $5) as relevance\n                       \n                FROM \"documents\"\n                WHERE (\"search_vector\") @@ websearch_to_tsquery($6, $1) \n                ORDER BY relevance DESC\n                LIMIT $2 OFFSET $3",
           "calls": "30412",
           "total_ms": "54629.07",
           "mean_ms": "1.80",
           "rows": "258112"
         },
         {
-          "query": "SELECT word, ndoc, similarity(word, $1) as sim\n                             FROM \"hadiths_words\"\n                             WHERE word % $1 AND similarity(word, $1) >= $3 AND abs(length(word) - length($1)) <= $4 AND ndoc >= $2\n                             ORDER BY similarity(word, $1) DESC\n                             LIMIT $5",
+          "query": "SELECT word, ndoc, similarity(word, $1) as sim\n                             FROM \"documents_words\"\n                             WHERE word % $1 AND similarity(word, $1) >= $3 AND abs(length(word) - length($1)) <= $4 AND ndoc >= $2\n                             ORDER BY similarity(word, $1) DESC\n                             LIMIT $5",
           "calls": "7089",
           "total_ms": "6054.97",
           "mean_ms": "0.85",
           "rows": "12440"
         },
         {
-          "query": "SELECT DISTINCT word, ndoc \n                             FROM \"hadiths_words_deletes\" \n                             WHERE delete_variant = ANY($1::text[]) AND ndoc >= $2",
+          "query": "SELECT DISTINCT word, ndoc \n                             FROM \"documents_words_deletes\" \n                             WHERE delete_variant = ANY($1::text[]) AND ndoc >= $2",
           "calls": "16486",
           "total_ms": "3456.66",
           "mean_ms": "0.21",
@@ -753,7 +753,7 @@
           "rows": "2954"
         },
         {
-          "query": "SELECT *,\n                           $4 as relevance\n                           \n                    FROM \"hadiths\"\n                    WHERE (\"search_vector\") @@ websearch_to_tsquery($5, $1)  AND \"id\" > (SELECT coalesce(max(\"id\"), $6) - $7 FROM \"hadiths\")\n                    ORDER BY \"id\" DESC\n                    LIMIT $2 OFFSET $3",
+          "query": "SELECT *,\n                           $4 as relevance\n                           \n                    FROM \"documents\"\n                    WHERE (\"search_vector\") @@ websearch_to_tsquery($5, $1)  AND \"id\" > (SELECT coalesce(max(\"id\"), $6) - $7 FROM \"documents\")\n                    ORDER BY \"id\" DESC\n                    LIMIT $2 OFFSET $3",
           "calls": "120",
           "total_ms": "202.90",
           "mean_ms": "1.69",

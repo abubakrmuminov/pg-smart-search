@@ -72,7 +72,7 @@ async function run() {
         // 1. Fetch all distinct lexemes with ndoc >= 10,000 and ndoc_recent >= 20
         const lexemesRes = await client.query<{ lex: string; ndoc: number; ndoc_recent: number }>(`
             SELECT lexeme as lex, ndoc, ndoc_recent
-            FROM hadiths_lexemes
+            FROM documents_lexemes
             WHERE ndoc >= 10000 AND ndoc_recent >= 20
             ORDER BY ndoc DESC;
         `);
@@ -84,13 +84,13 @@ async function run() {
         console.log('\n🔥 Warming up buffer pool with dry run across all lexemes...');
         for (const row of lexemes) {
             await client.query(`
-                SELECT id, text FROM hadiths
+                SELECT id, text FROM documents
                 WHERE search_vector @@ to_tsquery('english', $1)
-                  AND id > (SELECT coalesce(max(id), 0) - 100000 FROM hadiths)
+                  AND id > (SELECT coalesce(max(id), 0) - 100000 FROM documents)
                 ORDER BY id DESC LIMIT 20;
             `, [row.lex]);
             await client.query(`
-                SELECT id, text FROM hadiths
+                SELECT id, text FROM documents
                 WHERE search_vector @@ to_tsquery('english', $1)
                 ORDER BY (id + 0) DESC LIMIT 20;
             `, [row.lex]);
@@ -118,9 +118,9 @@ async function run() {
                 // PK Bounded Scan Plan
                 const pkRes = await client.query<{ 'QUERY PLAN': [ExplainPlan] }>(
                     `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
-                     SELECT id, text FROM hadiths
+                     SELECT id, text FROM documents
                      WHERE search_vector @@ to_tsquery('english', $1)
-                       AND id > (SELECT coalesce(max(id), 0) - 100000 FROM hadiths)
+                       AND id > (SELECT coalesce(max(id), 0) - 100000 FROM documents)
                      ORDER BY id DESC LIMIT 20;`,
                     [lex]
                 );
@@ -136,7 +136,7 @@ async function run() {
                 // GIN Bitmap Plan: ORDER BY (id + 0) DESC LIMIT 20
                 const ginRes = await client.query<{ 'QUERY PLAN': [ExplainPlan] }>(
                     `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
-                     SELECT id, text FROM hadiths
+                     SELECT id, text FROM documents
                      WHERE search_vector @@ to_tsquery('english', $1)
                      ORDER BY (id + 0) DESC LIMIT 20;`,
                     [lex]
@@ -235,7 +235,7 @@ async function run() {
             // Measure safe GIN plan execution
             const ginRes = await client.query<{ 'QUERY PLAN': [ExplainPlan] }>(
                 `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
-                 SELECT id, text FROM hadiths
+                 SELECT id, text FROM documents
                  WHERE search_vector @@ to_tsquery('english', $1)
                  ORDER BY (id + 0) DESC LIMIT 20;`,
                 [sc.lex]

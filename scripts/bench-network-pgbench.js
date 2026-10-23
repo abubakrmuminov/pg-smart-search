@@ -48,7 +48,7 @@ async function main() {
     ];
     let ftsSql = '';
     for (const w of words) {
-        ftsSql += `SELECT id, text, ts_rank(search_vector, websearch_to_tsquery('english', '${w}'), 32) as relevance FROM hadiths WHERE search_vector @@ websearch_to_tsquery('english', '${w}') ORDER BY relevance DESC LIMIT 20;\n`;
+        ftsSql += `SELECT id, text, ts_rank(search_vector, websearch_to_tsquery('english', '${w}'), 32) as relevance FROM documents WHERE search_vector @@ websearch_to_tsquery('english', '${w}') ORDER BY relevance DESC LIMIT 20;\n`;
     }
     const hostFtsFile = path.resolve(__dirname, 'fts_net.sql');
     fs.writeFileSync(hostFtsFile, ftsSql);

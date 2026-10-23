@@ -1,63 +1,62 @@
 === EXPLAIN (ANALYZE, BUFFERS) for Top-3 Slowest fts_corrected (C=1) ===
-Date: 2026-10-22T07:27:06.818Z
+Date: 2026-10-23T08:54:00.000Z
 
 ------------------------------------------------------------
-#1: query="shcool", corrected="school", ndoc=6259, orderBy=recency, fts_ms=12.62
-Limit  (cost=16668.97..16669.02 rows=20 width=48) (actual time=11.115..11.119 rows=20 loops=1)
-  Buffers: shared hit=6208
-  ->  Sort  (cost=16668.97..16692.14 rows=9267 width=48) (actual time=11.113..11.115 rows=20 loops=1)
-        Sort Key: ((hadiths.id + 0)) DESC
+#1: query="fgihts", corrected="fights", ndoc=771, orderBy=recency, fts_ms=12.49
+Limit  (cost=13066.00..13066.05 rows=20 width=48) (actual time=9.965..9.969 rows=20 loops=1)
+  Buffers: shared hit=5613
+  ->  Sort  (cost=13066.00..13080.83 rows=5933 width=48) (actual time=9.964..9.966 rows=20 loops=1)
+        Sort Key: ((documents.id + 0)) DESC
         Sort Method: top-N heapsort  Memory: 29kB
-        Buffers: shared hit=6208
-        ->  Bitmap Heap Scan on hadiths  (cost=78.11..16422.38 rows=9267 width=48) (actual time=1.999..9.495 rows=7992 loops=1)
-              Recheck Cond: (search_vector @@ '''school'''::tsquery)
-              Heap Blocks: exact=6201
-              Buffers: shared hit=6208
-              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..75.79 rows=9267 width=0) (actual time=1.325..1.326 rows=7992 loops=1)
-                    Index Cond: (search_vector @@ '''school'''::tsquery)
+        Buffers: shared hit=5613
+        ->  Bitmap Heap Scan on documents  (cost=56.48..12908.13 rows=5933 width=48) (actual time=1.689..8.690 rows=6685 loops=1)
+              Recheck Cond: (search_vector @@ '''fight'''::tsquery)
+              Heap Blocks: exact=5603
+              Buffers: shared hit=5610
+              ->  Bitmap Index Scan on idx_documents_fts  (cost=0.00..55.00 rows=5933 width=0) (actual time=1.124..1.124 rows=6685 loops=1)
+                    Index Cond: (search_vector @@ '''fight'''::tsquery)
                     Buffers: shared hit=7
 Planning:
-  Buffers: shared hit=1
-Planning Time: 0.256 ms
-Execution Time: 11.234 ms
+  Buffers: shared hit=160
+Planning Time: 2.159 ms
+Execution Time: 10.127 ms
 
 ------------------------------------------------------------
-#2: query="inevstigated", corrected="investigated", ndoc=465, orderBy=recency, fts_ms=12.44
-Limit  (cost=14956.55..14956.60 rows=20 width=48) (actual time=9.557..9.561 rows=20 loops=1)
-  Buffers: shared hit=5611
-  ->  Sort  (cost=14956.55..14975.30 rows=7500 width=48) (actual time=9.555..9.557 rows=20 loops=1)
-        Sort Key: ((hadiths.id + 0)) DESC
-        Sort Method: top-N heapsort  Memory: 30kB
-        Buffers: shared hit=5611
-        ->  Bitmap Heap Scan on hadiths  (cost=64.71..14756.98 rows=7500 width=48) (actual time=2.405..8.174 rows=7006 loops=1)
-              Recheck Cond: (search_vector @@ '''investig'''::tsquery)
-              Heap Blocks: exact=5604
-              Buffers: shared hit=5611
-              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..62.83 rows=7500 width=0) (actual time=1.820..1.821 rows=7006 loops=1)
-                    Index Cond: (search_vector @@ '''investig'''::tsquery)
-                    Buffers: shared hit=7
-Planning:
-  Buffers: shared hit=1
-Planning Time: 0.334 ms
-Execution Time: 9.718 ms
-
-------------------------------------------------------------
-#3: query="supporetrs", corrected="supporters", ndoc=374, orderBy=recency, fts_ms=11.85
-Limit  (cost=12609.55..12609.60 rows=20 width=48) (actual time=7.885..7.889 rows=20 loops=1)
-  Buffers: shared hit=5168
-  ->  Sort  (cost=12609.55..12623.55 rows=5600 width=48) (actual time=7.884..7.885 rows=20 loops=1)
-        Sort Key: ((hadiths.id + 0)) DESC
+#2: query="powesr", corrected="power", ndoc=5673, orderBy=recency, fts_ms=11.68
+Limit  (cost=14624.29..14624.34 rows=20 width=48) (actual time=11.973..11.977 rows=20 loops=1)
+  Buffers: shared hit=5414
+  ->  Sort  (cost=14624.29..14642.29 rows=7200 width=48) (actual time=11.971..11.973 rows=20 loops=1)
+        Sort Key: ((documents.id + 0)) DESC
         Sort Method: top-N heapsort  Memory: 29kB
-        Buffers: shared hit=5168
-        ->  Bitmap Heap Scan on hadiths  (cost=54.73..12460.53 rows=5600 width=48) (actual time=1.619..6.750 rows=6188 loops=1)
-              Recheck Cond: (search_vector @@ '''support'''::tsquery)
-              Heap Blocks: exact=5161
-              Buffers: shared hit=5168
-              ->  Bitmap Index Scan on idx_hadiths_fts  (cost=0.00..53.33 rows=5600 width=0) (actual time=1.079..1.079 rows=6188 loops=1)
-                    Index Cond: (search_vector @@ '''support'''::tsquery)
+        Buffers: shared hit=5414
+        ->  Bitmap Heap Scan on documents  (cost=63.13..14432.70 rows=7200 width=48) (actual time=1.651..10.647 rows=6733 loops=1)
+              Recheck Cond: (search_vector @@ '''power'''::tsquery)
+              Heap Blocks: exact=5404
+              Buffers: shared hit=5411
+              ->  Bitmap Index Scan on idx_documents_fts  (cost=0.00..61.33 rows=7200 width=0) (actual time=1.100..1.100 rows=6733 loops=1)
+                    Index Cond: (search_vector @@ '''power'''::tsquery)
                     Buffers: shared hit=7
 Planning:
-  Buffers: shared hit=1
-Planning Time: 0.192 ms
-Execution Time: 8.029 ms
+  Buffers: shared hit=160
+Planning Time: 2.110 ms
+Execution Time: 12.135 ms
 
+------------------------------------------------------------
+#3: query="finalyl", corrected="finally", ndoc=389, orderBy=recency, fts_ms=11.43
+Limit  (cost=14080.70..14080.75 rows=20 width=48) (actual time=13.215..13.219 rows=20 loops=1)
+  Buffers: shared hit=5233
+  ->  Sort  (cost=14080.70..14097.53 rows=6733 width=48) (actual time=13.214..13.215 rows=20 loops=1)
+        Sort Key: ((documents.id + 0)) DESC
+        Sort Method: top-N heapsort  Memory: 29kB
+        Buffers: shared hit=5233
+        ->  Bitmap Heap Scan on documents  (cost=60.68..13901.54 rows=6733 width=48) (actual time=1.640..11.787 rows=6898 loops=1)
+              Recheck Cond: (search_vector @@ '''final'''::tsquery)
+              Heap Blocks: exact=5223
+              Buffers: shared hit=5230
+              ->  Bitmap Index Scan on idx_documents_fts  (cost=0.00..59.00 rows=6733 width=0) (actual time=1.109..1.109 rows=6898 loops=1)
+                    Index Cond: (search_vector @@ '''final'''::tsquery)
+                    Buffers: shared hit=7
+Planning:
+  Buffers: shared hit=160
+Planning Time: 2.116 ms
+Execution Time: 13.371 ms

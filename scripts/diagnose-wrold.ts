@@ -15,7 +15,7 @@ async function main() {
         await client.query('SET pg_trgm.similarity_threshold = 0.2;');
         const res = await client.query(`
             SELECT word, ndoc, similarity(word, 'wrold') as sim
-            FROM hadiths_words
+            FROM documents_words
             WHERE word % 'wrold' AND abs(length(word) - length('wrold')) <= 2
             ORDER BY similarity(word, 'wrold') DESC
             LIMIT 30;

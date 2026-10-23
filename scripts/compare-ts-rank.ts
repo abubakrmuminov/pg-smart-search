@@ -13,14 +13,14 @@ async function main() {
     console.log('Running ts_rank vs ts_rank_cd isolated comparison on strike (4,799 rows)...');
 
     // Warm up cache
-    await pool.query("SELECT sum(ts_rank(search_vector, to_tsquery('english', 'strike'))) FROM hadiths WHERE search_vector @@ to_tsquery('english', 'strike');");
+    await pool.query("SELECT sum(ts_rank(search_vector, to_tsquery('english', 'strike'))) FROM documents WHERE search_vector @@ to_tsquery('english', 'strike');");
 
     const q1 = await pool.query<{ 'QUERY PLAN': string }>(
-        "EXPLAIN (ANALYZE, VERBOSE, BUFFERS) SELECT sum(ts_rank(search_vector, to_tsquery('english', 'strike'))) FROM hadiths WHERE search_vector @@ to_tsquery('english', 'strike');"
+        "EXPLAIN (ANALYZE, VERBOSE, BUFFERS) SELECT sum(ts_rank(search_vector, to_tsquery('english', 'strike'))) FROM documents WHERE search_vector @@ to_tsquery('english', 'strike');"
     );
 
     const q2 = await pool.query<{ 'QUERY PLAN': string }>(
-        "EXPLAIN (ANALYZE, VERBOSE, BUFFERS) SELECT sum(ts_rank_cd(search_vector, to_tsquery('english', 'strike'))) FROM hadiths WHERE search_vector @@ to_tsquery('english', 'strike');"
+        "EXPLAIN (ANALYZE, VERBOSE, BUFFERS) SELECT sum(ts_rank_cd(search_vector, to_tsquery('english', 'strike'))) FROM documents WHERE search_vector @@ to_tsquery('english', 'strike');"
     );
 
     const out = [

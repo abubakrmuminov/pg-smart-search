@@ -16,7 +16,7 @@ async function main() {
     });
 
     const engine = new TrigramSearchEngine(adapter, {
-        tableName: 'hadiths',
+        tableName: 'documents',
         searchColumns: ['text'],
         idColumn: 'id',
         ftsColumn: 'search_vector',
@@ -24,9 +24,9 @@ async function main() {
         defaultTTL: 0,
         missTTL: 0,
         dictionary: {
-            table: 'hadiths_words',
-            deletesTable: 'hadiths_words_deletes',
-            lexemeTable: 'hadiths_lexemes',
+            table: 'documents_words',
+            deletesTable: 'documents_words_deletes',
+            lexemeTable: 'documents_lexemes',
             frequentNdocThreshold: 3000,
         },
     });
@@ -35,7 +35,7 @@ async function main() {
 
     // Get 300 realistic words with typos
     const wordRows = await adapter.query<{ word: string; ndoc: number }>(
-        "SELECT word, ndoc FROM hadiths_words WHERE length(word) >= 5 AND ndoc >= 5 ORDER BY md5(word || 'c1') LIMIT 300;"
+        "SELECT word, ndoc FROM documents_words WHERE length(word) >= 5 AND ndoc >= 5 ORDER BY md5(word || 'c1') LIMIT 300;"
     );
 
     const typoQueries: { q: string; original: string }[] = wordRows.map((r, i) => {
@@ -119,7 +119,7 @@ async function main() {
             ? '"id" DESC'
             : (item.routing === 'recency' ? '("id" + 0) DESC' : 'ts_rank("search_vector", websearch_to_tsquery(\'english\', $1), 32) DESC');
 
-        const explainSql = `EXPLAIN (ANALYZE, BUFFERS) SELECT *, 1.0 as relevance FROM "hadiths" WHERE "search_vector" @@ websearch_to_tsquery('english', $1) ORDER BY ${orderClause} LIMIT 20;`;
+        const explainSql = `EXPLAIN (ANALYZE, BUFFERS) SELECT *, 1.0 as relevance FROM "documents" WHERE "search_vector" @@ websearch_to_tsquery('english', $1) ORDER BY ${orderClause} LIMIT 20;`;
         const explainRes = await adapter.query<{ 'QUERY PLAN': string }>(explainSql, [item.correctedQuery]);
 
         logLines.push('  EXPLAIN (ANALYZE, BUFFERS):');

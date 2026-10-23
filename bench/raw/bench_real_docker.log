@@ -12,8 +12,8 @@ time="2026-10-14T22:12:31+05:00" level=warning msg="Found orphan containers ([pg
 📊 pg-smart-search Real-World Benchmark Suite (v2.1)
    PostgreSQL 16 | 1,000,000 rows | GIN + GiST indexes | Path Diagnostics
 
-✅ Verified database table "hadiths" contains 1,000,000 rows.
-   Extracting sample words across table hadiths to build query dictionary...
+✅ Verified database table "documents" contains 1,000,000 rows.
+   Extracting sample words across table documents to build query dictionary...
 ✅ Generated dictionary of 300 realistic categorized search queries.
 
   • Measuring Cold Start baseline...

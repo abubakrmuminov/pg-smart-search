@@ -62,13 +62,13 @@ async function main() {
 
     const client = await pool.connect();
     try {
-        const allWordsRes = await client.query('SELECT word, ndoc FROM hadiths_words;');
+        const allWordsRes = await client.query('SELECT word, ndoc FROM documents_words;');
         const dictMap = new Map<string, number>();
         allWordsRes.rows.forEach(r => dictMap.set(r.word.toLowerCase(), Number(r.ndoc)));
 
         const sampledWordsRes = await client.query(`
             SELECT word, ndoc
-            FROM hadiths_words
+            FROM documents_words
             WHERE length(word) >= 5 AND ndoc >= 5
             ORDER BY md5(word || 'seed2026')
             LIMIT 2500;
@@ -105,7 +105,7 @@ async function main() {
             await setThreshold(threshold);
             const sql = `
                 SELECT word, ndoc, similarity(word, $1) as sim
-                FROM hadiths_words
+                FROM documents_words
                 WHERE word % $1 AND abs(length(word) - length($1)) <= 2
                 ORDER BY similarity(word, $1) DESC
                 LIMIT 30;

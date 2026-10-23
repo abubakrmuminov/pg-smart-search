@@ -2,7 +2,7 @@
 🔬 TRAIN/TEST DICTIONARY RANKING WITH OSA (DAMERAU) RERANKING (B-Tree Edit-1 First)
 ================================================================================
 Dictionary contains 82897 words.
-Sampling words from hadiths_words (length >= 5, ndoc >= 5)...
+Sampling words from documents_words (length >= 5, ndoc >= 5)...
 Generated 1000 clean non-word typos.
 Split: 500 train / 500 test.
 

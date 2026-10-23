@@ -8,7 +8,7 @@ async function init() {
 
     const tablePrompt = new Input({
         message: 'Enter your table name',
-        initial: 'hadiths'
+        initial: 'documents'
     });
     const table: string = await tablePrompt.run();
 

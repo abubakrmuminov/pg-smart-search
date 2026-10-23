@@ -602,15 +602,15 @@ async function runRealBench() {
 
     try {
         // Verify database state
-        const countRes = await adapter.query<any>('SELECT COUNT(*) as count FROM hadiths', []);
+        const countRes = await adapter.query<any>('SELECT COUNT(*) as count FROM documents', []);
         const rowCount = Number(countRes[0]?.count || 0);
         if (rowCount === 0) {
-            throw new Error('Database table "hadiths" is empty. Please run "npm run db:seed" first.');
+            throw new Error('Database table "documents" is empty. Please run "npm run db:seed" first.');
         }
-        console.log(pc.green(`✅ Verified database table "hadiths" contains ${rowCount.toLocaleString()} rows.`));
+        console.log(pc.green(`✅ Verified database table "documents" contains ${rowCount.toLocaleString()} rows.`));
 
         // Generate query dictionary with categories (100 per category = 400 total)
-        const queries = await buildQuerySet(adapter, 'hadiths', 'text', 100);
+        const queries = await buildQuerySet(adapter, 'documents', 'text', 100);
         console.log(pc.green(`✅ Generated dictionary of ${queries.length} realistic categorized search queries.`));
 
         const concurrencyLevels = process.env.BENCH_CONCURRENCY
@@ -651,14 +651,14 @@ async function runRealBench() {
 
             // Fresh engine with cache for Hot
             const hotEngine = new TrigramSearchEngine(adapter, {
-                tableName: 'hadiths',
+                tableName: 'documents',
                 searchColumns: ['text'],
                 ftsColumn: 'search_vector',
                 cacheProvider: cache,
                 dictionary: {
-                    table: 'hadiths_words',
-                    deletesTable: 'hadiths_words_deletes',
-                    lexemeTable: 'hadiths_lexemes',
+                    table: 'documents_words',
+                    deletesTable: 'documents_words_deletes',
+                    lexemeTable: 'documents_lexemes',
                     minNdoc: 2,
                     threshold: 0.3,
                     frequentNdocThreshold: 3000,
@@ -667,13 +667,13 @@ async function runRealBench() {
 
             // Fresh engine without cache for Cold
             const coldEngine = new TrigramSearchEngine(adapter, {
-                tableName: 'hadiths',
+                tableName: 'documents',
                 searchColumns: ['text'],
                 ftsColumn: 'search_vector',
                 dictionary: {
-                    table: 'hadiths_words',
-                    deletesTable: 'hadiths_words_deletes',
-                    lexemeTable: 'hadiths_lexemes',
+                    table: 'documents_words',
+                    deletesTable: 'documents_words_deletes',
+                    lexemeTable: 'documents_lexemes',
                     minNdoc: 2,
                     threshold: 0.3,
                     frequentNdocThreshold: 3000,
@@ -681,7 +681,7 @@ async function runRealBench() {
             });
 
             console.log(pc.yellow(`[${new Date().toISOString()}]   • Pre-warming connection pool (${concurrency} workers)...`));
-            await adapter.warmup(concurrency, 'SELECT 1 FROM hadiths LIMIT 1');
+            await adapter.warmup(concurrency, 'SELECT 1 FROM documents LIMIT 1');
 
             if (warmupSec > 0) {
                 console.log(pc.yellow(`[${new Date().toISOString()}]   • Running ${warmupSec}s Warmup...`));
@@ -800,13 +800,13 @@ async function runRealBench() {
                     explainOut += `#${i + 1}: query="${item.q}", corrected="${item.correctedQuery}", ndoc=${item.minNdoc}, orderBy=${item.correctedOrderBy}, fts_ms=${item.ftsCorrectedMs}\n`;
                     try {
                         const orderExpr = item.correctedOrderBy === 'recency_pk'
-                            ? 'hadiths.id DESC'
-                            : (item.correctedOrderBy === 'recency' ? '(hadiths.id + 0) DESC' : 'ts_rank(search_vector, q) DESC');
+                            ? 'documents.id DESC'
+                            : (item.correctedOrderBy === 'recency' ? '(documents.id + 0) DESC' : 'ts_rank(search_vector, q) DESC');
                         const planRows = await adapter.query<{ 'QUERY PLAN': string }>(`
                             EXPLAIN (ANALYZE, BUFFERS)
                             WITH query AS (SELECT websearch_to_tsquery('english', $1) AS q)
                             SELECT id, text
-                            FROM hadiths, query
+                            FROM documents, query
                             WHERE search_vector @@ q
                             ORDER BY ${orderExpr}
                             LIMIT 20

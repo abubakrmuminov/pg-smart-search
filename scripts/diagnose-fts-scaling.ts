@@ -21,8 +21,8 @@ async function main() {
         n_pending_tuples: string;
         n_total_pages: string;
         n_entries: string;
-    }>("SELECT n_pending_pages, n_pending_tuples, n_total_pages, n_entries FROM gin_metapage_info(get_raw_page('idx_hadiths_fts', 0));");
-    logLines.push('\n[GIN Metapage Info (idx_hadiths_fts)]');
+    }>("SELECT n_pending_pages, n_pending_tuples, n_total_pages, n_entries FROM gin_metapage_info(get_raw_page('idx_documents_fts', 0));");
+    logLines.push('\n[GIN Metapage Info (idx_documents_fts)]');
     logLines.push(JSON.stringify(metaRes.rows[0], null, 2));
 
     // Helper to run pgbench asynchronously inside docker
@@ -95,8 +95,8 @@ async function main() {
 
     // Step 4: VACUUM and fastupdate = off test
     console.log('Testing fastupdate = off and VACUUM...');
-    await pool.query('ALTER INDEX idx_hadiths_fts SET (fastupdate = off);');
-    await pool.query('VACUUM ANALYZE hadiths;');
+    await pool.query('ALTER INDEX idx_documents_fts SET (fastupdate = off);');
+    await pool.query('VACUUM ANALYZE documents;');
 
     logLines.push('\n[Post-VACUUM & fastupdate=off C=1 Output]');
     const outC1Post = await runPgbenchAsync(1, 10);

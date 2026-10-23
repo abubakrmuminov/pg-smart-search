@@ -26,7 +26,7 @@ async function run() {
         // Strategy A: ORDER BY id DESC LIMIT 20
         const sqlA = `
             EXPLAIN (ANALYZE, BUFFERS)
-            SELECT id FROM hadiths
+            SELECT id FROM documents
             WHERE search_vector @@ ${q.tsquery} ${q.filter}
             ORDER BY id DESC LIMIT 20;
         `;
@@ -35,7 +35,7 @@ async function run() {
         const sqlB = `
             EXPLAIN (ANALYZE, BUFFERS)
             WITH matches AS MATERIALIZED (
-                SELECT id FROM hadiths
+                SELECT id FROM documents
                 WHERE search_vector @@ ${q.tsquery} ${q.filter}
             )
             SELECT id FROM matches
@@ -45,7 +45,7 @@ async function run() {
         // Strategy C: ORDER BY (id + 0) DESC LIMIT 20
         const sqlC = `
             EXPLAIN (ANALYZE, BUFFERS)
-            SELECT id FROM hadiths
+            SELECT id FROM documents
             WHERE search_vector @@ ${q.tsquery} ${q.filter}
             ORDER BY (id + 0) DESC LIMIT 20;
         `;
@@ -53,7 +53,7 @@ async function run() {
         // Strategy D: ORDER BY ts_rank(...) DESC LIMIT 20
         const sqlD = `
             EXPLAIN (ANALYZE, BUFFERS)
-            SELECT id, ts_rank(search_vector, ${q.tsquery}, 32) as relevance FROM hadiths
+            SELECT id, ts_rank(search_vector, ${q.tsquery}, 32) as relevance FROM documents
             WHERE search_vector @@ ${q.tsquery} ${q.filter}
             ORDER BY relevance DESC LIMIT 20;
         `;

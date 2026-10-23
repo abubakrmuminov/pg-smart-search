@@ -104,7 +104,7 @@ export interface TrigramEngineConfig {
 }
 
 export interface DictionaryConfig {
-    /** Name of the pre-aggregated dictionary table (e.g. 'hadiths_words') */
+    /** Name of the pre-aggregated dictionary table (e.g. 'documents_words') */
     table: string;
     /** Optional SymSpell symmetric delete variants table (default: `${table}_deletes`, #Turn17) */
     deletesTable?: string;

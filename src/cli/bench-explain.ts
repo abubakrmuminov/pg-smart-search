@@ -98,17 +98,17 @@ async function runExplain() {
 
     try {
         // Verify database has tables
-        const countRes = await baseAdapter.query<any>("SELECT COUNT(*) as count FROM hadiths", []);
+        const countRes = await baseAdapter.query<any>("SELECT COUNT(*) as count FROM documents", []);
         const count = Number(countRes[0]?.count || 0);
-        console.log(pc.green(`✅ Connected to database with ${count.toLocaleString()} rows in "hadiths".`));
+        console.log(pc.green(`✅ Connected to database with ${count.toLocaleString()} rows in "documents".`));
 
-        const searchQuery = 'knowledge actions';
+        const searchQuery = 'search performance';
 
         // 1. LITE strategy
         console.log(pc.yellow('  • Explaining LITE Tier query...'));
         explainAdapter.setTier('LITE');
         const liteEngine = new TrigramSearchEngine(explainAdapter, {
-            tableName: 'hadiths',
+            tableName: 'documents',
             searchColumns: ['text'],
             tier: SearchTier.LITE
         });
@@ -118,7 +118,7 @@ async function runExplain() {
         console.log(pc.yellow('  • Explaining STANDARD Tier (FTS Recency: (id + 0) DESC)...'));
         explainAdapter.setTier('STANDARD_RECENCY');
         const standardEngineRecency = new TrigramSearchEngine(explainAdapter, {
-            tableName: 'hadiths',
+            tableName: 'documents',
             searchColumns: ['text'],
             ftsColumn: 'search_vector',
             tier: SearchTier.STANDARD
@@ -129,7 +129,7 @@ async function runExplain() {
         console.log(pc.yellow('  • Explaining STANDARD Tier (FTS Relevance: ts_rank DESC)...'));
         explainAdapter.setTier('STANDARD_RELEVANCE');
         const standardEngineRelevance = new TrigramSearchEngine(explainAdapter, {
-            tableName: 'hadiths',
+            tableName: 'documents',
             searchColumns: ['text'],
             ftsColumn: 'search_vector',
             tier: SearchTier.STANDARD
@@ -140,23 +140,23 @@ async function runExplain() {
         console.log(pc.yellow('  • Explaining DICTIONARY FUZZY query...'));
         explainAdapter.setTier('DICTIONARY_FUZZY');
         const dictEngine = new TrigramSearchEngine(explainAdapter, {
-            tableName: 'hadiths',
+            tableName: 'documents',
             searchColumns: ['text'],
             ftsColumn: 'search_vector',
             tier: SearchTier.STANDARD,
             dictionary: {
-                table: 'hadiths_words',
+                table: 'documents_words',
                 threshold: 0.3,
                 minNdoc: 2,
             },
         });
-        await dictEngine.search({ query: 'knwoledge actinos', limit: 20 });
+        await dictEngine.search({ query: 'saerch performacne', limit: 20 });
 
         // 5. ADVANCED strategy
         console.log(pc.yellow('  • Explaining ADVANCED Tier query...'));
         explainAdapter.setTier('ADVANCED');
         const advancedEngine = new TrigramSearchEngine(explainAdapter, {
-            tableName: 'hadiths',
+            tableName: 'documents',
             searchColumns: ['text'],
             tier: SearchTier.ADVANCED
         });
@@ -167,21 +167,21 @@ async function runExplain() {
         const columnsRes = await baseAdapter.query<any>(`
             SELECT column_name 
             FROM information_schema.columns 
-            WHERE table_name = 'hadiths' AND column_name = 'embedding'
+            WHERE table_name = 'documents' AND column_name = 'embedding'
         `, []);
         
         if (columnsRes.length > 0) {
             console.log(pc.yellow('  • Explaining VECTOR Tier query...'));
             explainAdapter.setTier('VECTOR');
             const vectorEngine = new TrigramSearchEngine(explainAdapter, {
-                tableName: 'hadiths',
+                tableName: 'documents',
                 searchColumns: ['text'],
                 tier: SearchTier.VECTOR
             });
             // Mock embedding for explain
             await vectorEngine.search({ query: searchQuery, limit: 20 });
         } else {
-            console.log(pc.dim('  • Skipping VECTOR Tier (no "embedding" column on table "hadiths")'));
+            console.log(pc.dim('  • Skipping VECTOR Tier (no "embedding" column on table "documents")'));
         }
 
         // --- Save plans to file ---

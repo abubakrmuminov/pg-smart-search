@@ -22,7 +22,7 @@ async function main() {
     });
 
     const engine = new TrigramSearchEngine(adapter, {
-        tableName: 'hadiths',
+        tableName: 'documents',
         searchColumns: ['text'],
         idColumn: 'id',
         ftsColumn: 'search_vector',
@@ -30,9 +30,9 @@ async function main() {
         defaultTTL: 0,
         missTTL: 0,
         dictionary: {
-            table: 'hadiths_words',
-            deletesTable: 'hadiths_words_deletes',
-            lexemeTable: 'hadiths_lexemes',
+            table: 'documents_words',
+            deletesTable: 'documents_words_deletes',
+            lexemeTable: 'documents_lexemes',
             frequentNdocThreshold: 3000,
         },
     });
@@ -43,9 +43,9 @@ async function main() {
     const CONCURRENCY = 8;
     const SAMPLE_INTERVAL_SEC = 30;
 
-    // Load sample words from hadiths_words
+    // Load sample words from documents_words
     const wordRows = await adapter.query<{ word: string }>(
-        'SELECT word FROM hadiths_words WHERE length(word) >= 5 LIMIT 10000;'
+        'SELECT word FROM documents_words WHERE length(word) >= 5 LIMIT 10000;'
     );
     const words = wordRows.map(r => r.word);
 

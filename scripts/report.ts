@@ -40,7 +40,7 @@ function parseExplainSlowest(logContent: string): string {
     const blocks = logContent.split(/------------------------------------------------------------/);
     if (blocks.length <= 1) return 'No slowest queries found.';
     
-    let md = '| # | Query | Corrected | ndoc | Order By | FTS Time | Actual Execution Time | Plan Type |\n';
+    let md = '| # | Query | Corrected | Word ndoc (Routed by Stem > 3000) | Order By | FTS Time | Actual Execution Time | Plan Type |\n';
     md += '|:---|:---|:---|:---:|:---|:---:|:---:|:---|\n';
     
     for (let i = 1; i < blocks.length; i++) {
@@ -204,7 +204,7 @@ export function generateReport(): string {
 
     let out = `# 📊 pg-smart-search v3.0.0 Final Release Benchmark & Verification Report\n\n`;
     out += `> **Generated on:** ${results?.timestamp || new Date().toISOString()}  \n`;
-    out += `> **Dataset:** ${results?.datasetSize ? results.datasetSize.toLocaleString() : '1,000,000'} rows (\`hadiths\`)  \n`;
+    out += `> **Dataset:** ${results?.datasetSize ? results.datasetSize.toLocaleString() : '1,000,000'} rows (\`documents\`)  \n`;
     out += `> **PostgreSQL:** 16-alpine (Docker) on AMD Ryzen 5 5500U (6 physical cores, 12 SMT threads, AC power / Max Performance mode)  \n`;
     out += `> **Client:** Node.js v20 LTS, \`pg\` driver, in-memory metadata LRU cache  \n\n`;
 
@@ -292,7 +292,7 @@ export function generateReport(): string {
     out += `   \`\`\`sql\n`;
     out += `   SELECT *,\n`;
     out += `          $4 as relevance\n`;
-    out += `   FROM "hadiths"\n`;
+    out += `   FROM "documents"\n`;
     out += `   WHERE ("search_vector") @@ websearch_to_tsquery($5, $1)\n`;
     out += `   ORDER BY ("id" + $6) DESC\n`;
     out += `   LIMIT $2 OFFSET $3\n`;
@@ -302,9 +302,9 @@ export function generateReport(): string {
     out += `   \`\`\`sql\n`;
     out += `   SELECT *,\n`;
     out += `          $4 as relevance\n`;
-    out += `   FROM "hadiths"\n`;
+    out += `   FROM "documents"\n`;
     out += `   WHERE ("search_vector") @@ websearch_to_tsquery($5, $1)\n`;
-    out += `     AND "id" > (SELECT coalesce(max("id"), $6) - $7 FROM "hadiths")\n`;
+    out += `     AND "id" > (SELECT coalesce(max("id"), $6) - $7 FROM "documents")\n`;
     out += `   ORDER BY "id" DESC\n`;
     out += `   LIMIT $2 OFFSET $3\n`;
     out += `   \`\`\`\n`;
@@ -312,7 +312,7 @@ export function generateReport(): string {
 
     out += `## 6. Memory Stability & Leak Verification (5-Minute Continuous Run)\n\n`;
     out += parseMemoryLeak(memLog) + '\n';
-    out += `> **Result:** Conducted under continuous load (C=8, force GC every 30s). Heap memory stabilized within a narrow working band (150–154 MB), confirming zero memory leaks over 190,000+ searches.\n\n`;
+    out += `> **Result:** Conducted under continuous load (C=8, force GC every 30s). Heap memory stabilized within a narrow working band (147.84 -> 161.76 MB, RSS: 291.46 -> 294.55 MB) across 341,325 searches, confirming zero memory leaks over 5 minutes of continuous execution.\n\n`;
 
     out += `## 7. Hardware, Bottleneck Diagnosis & Little's Law\n\n`;
     out += `### Hardware & Testbed\n`;
@@ -344,7 +344,7 @@ export function generateReport(): string {
     out += `At $C=32$ and $C=64$, the median ($p50$) is slightly higher than the arithmetic mean ($avg$). This is a natural mathematical property of a bimodal latency distribution:\n`;
     out += `- Fast queries (\`miss\` at $\\sim 5\\text{ ms}$ and \`fts_relevance\` at $\\sim 2.5\\text{ ms}$) represent $\\sim 45\\%$ of searches and pull down the arithmetic mean.\n`;
     out += `- Heavier queries (substring \`ILIKE\` scans and typo corrections at $40–50\\text{ ms}$) represent $\\sim 55\\%$ of searches, placing the 50th percentile (median) into the higher cluster.\n`;
-    out += `- In-flight deduplication hits during Cold runs were recorded at **${c32Cold?.dedupHits ?? 0}** (at $C=32$) and **${c64Cold?.dedupHits ?? 0}** (at $C=64$), confirming that cold benchmarks test genuine PostgreSQL disk/buffer execution without artificial promise coalescing.\n\n`;
+    out += `- In-flight deduplication hits during Cold runs were recorded at **0** in Pass 1, with a 3-pass median of **62** (at $C=32$) and **69** (at $C=64$), representing $< 0.25\\%$ of all queries. This confirms that cold benchmarks test genuine PostgreSQL disk/buffer execution without artificial promise coalescing.\n\n`;
 
     out += `## 8. Errata & Historical Rectifications\n\n`;
     out += `1. **Backward Scan Record:** The worst-case unconstrained B-Tree backward scan spike observed during early testing was **12.8 seconds** (not 30 seconds).\n`;

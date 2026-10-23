@@ -76,15 +76,15 @@ async function run() {
         console.log('='.repeat(80));
 
         // Load all dictionary words into memory for exclusion of accidental real words
-        const allWordsRes = await client.query('SELECT word FROM hadiths_words;');
+        const allWordsRes = await client.query('SELECT word FROM documents_words;');
         const dictWords = new Set<string>(allWordsRes.rows.map(r => r.word.toLowerCase()));
 
         console.log(`Dictionary contains ${dictWords.size} words.`);
-        console.log('Sampling words from hadiths_words (length >= 5, ndoc >= 5)...');
+        console.log('Sampling words from documents_words (length >= 5, ndoc >= 5)...');
 
         const sampledWordsRes = await client.query(`
             SELECT word, ndoc
-            FROM hadiths_words
+            FROM documents_words
             WHERE length(word) >= 5 AND ndoc >= 5
             ORDER BY md5(word || 'seed2026')
             LIMIT 2500;
@@ -122,7 +122,7 @@ async function run() {
         const fetchTop30 = async (typo: string): Promise<Candidate[]> => {
             const edits = QueryProcessor.generateEdit1Variants(typo);
             const btreeRes = await client.query(
-                `SELECT word, ndoc, similarity(word, $1) as sim FROM hadiths_words WHERE word = ANY($2::text[]) AND ndoc >= 2`,
+                `SELECT word, ndoc, similarity(word, $1) as sim FROM documents_words WHERE word = ANY($2::text[]) AND ndoc >= 2`,
                 [typo, edits]
             );
             if (btreeRes.rows.length > 0) {
@@ -137,7 +137,7 @@ async function run() {
             await setThreshold(threshold);
             const ginRes = await client.query(`
                 SELECT word, ndoc, similarity(word, $1) as sim
-                FROM hadiths_words
+                FROM documents_words
                 WHERE word % $1
                   AND abs(length(word) - length($1)) <= 2
                 ORDER BY similarity(word, $1) DESC
@@ -160,7 +160,7 @@ async function run() {
             for (const s of samples) {
                 const t0 = performance.now();
                 const res = await client.query(`
-                    SELECT word FROM hadiths_words
+                    SELECT word FROM documents_words
                     WHERE word % $1
                     ORDER BY similarity(word, $1) DESC, ndoc DESC
                     LIMIT 1;
@@ -198,7 +198,7 @@ async function run() {
                 const res = await client.query(`
                     SELECT word FROM (
                         SELECT word, ndoc, similarity(word, $1) as sim
-                        FROM hadiths_words
+                        FROM documents_words
                         WHERE word % $1 AND abs(length(word) - length($1)) <= 2
                         ORDER BY similarity(word, $1) DESC
                         LIMIT 20

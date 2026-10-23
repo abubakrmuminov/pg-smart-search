@@ -65,10 +65,10 @@ async function run() {
     const client = await pool.connect();
     try {
         // 1. Select 500 random words of length >= 5
-        console.log('\n🎲 Sampling 500 random words from hadiths_words (length >= 5)...');
+        console.log('\n🎲 Sampling 500 random words from documents_words (length >= 5)...');
         const sampleRes = await client.query(`
             SELECT word, ndoc
-            FROM hadiths_words
+            FROM documents_words
             WHERE length(word) >= 5
             ORDER BY RANDOM()
             LIMIT 500;
@@ -105,7 +105,7 @@ async function run() {
                 const t0 = performance.now();
                 const res = await client.query(`
                     SELECT word, similarity(word, $1) as sim, ndoc
-                    FROM hadiths_words
+                    FROM documents_words
                     WHERE word % $1
                     ORDER BY similarity(word, $1) DESC, ndoc DESC
                     LIMIT 5;
@@ -121,7 +121,7 @@ async function run() {
                 // Levenshtein ranking
                 const resLev = await client.query(`
                     SELECT word
-                    FROM hadiths_words
+                    FROM documents_words
                     WHERE word % $1
                     ORDER BY similarity(word, $1) DESC, levenshtein(word, $1) ASC, ndoc DESC
                     LIMIT 5;
@@ -152,7 +152,7 @@ async function run() {
             const res = await client.query(`
                 WITH candidates AS MATERIALIZED (
                     SELECT text, word_similarity($1, text) as relevance
-                    FROM hadiths
+                    FROM documents
                     WHERE $1 <% text
                 )
                 SELECT text, relevance
@@ -175,7 +175,7 @@ async function run() {
         console.log('Sampling 20 rare words (ndoc <= 2) to test if they get falsely corrected...');
         const rareWordsRes = await client.query(`
             SELECT word, ndoc
-            FROM hadiths_words
+            FROM documents_words
             WHERE ndoc <= 2 AND length(word) >= 5
             LIMIT 20;
         `);
@@ -185,7 +185,7 @@ async function run() {
             // Direct dictionary lookup for exact word
             const res = await client.query(`
                 SELECT word
-                FROM hadiths_words
+                FROM documents_words
                 WHERE word = $1;
             `, [r.word]);
             if (res.rows.length > 0 && res.rows[0].word === r.word) {
@@ -211,14 +211,14 @@ async function run() {
 
             for (const token of tokens) {
                 // Check if token exists in dictionary
-                const exists = await client.query('SELECT 1 FROM hadiths_words WHERE word = $1;', [token]);
+                const exists = await client.query('SELECT 1 FROM documents_words WHERE word = $1;', [token]);
                 if (exists.rows.length > 0) {
                     correctedTokens.push(token); // keep existing valid word
                 } else {
                     // Correct misspelled token only
                     const fixRes = await client.query(`
                         SELECT word
-                        FROM hadiths_words
+                        FROM documents_words
                         WHERE word % $1
                         ORDER BY similarity(word, $1) DESC, levenshtein(word, $1) ASC, ndoc DESC
                         LIMIT 1;
@@ -231,7 +231,7 @@ async function run() {
             // Now run FTS with corrected query
             const ftsRes = await client.query(`
                 SELECT id, text
-                FROM hadiths, plainto_tsquery('english', $1) query
+                FROM documents, plainto_tsquery('english', $1) query
                 WHERE search_vector @@ query
                 LIMIT 3;
             `, [correctedQuery]);

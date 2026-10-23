@@ -2,7 +2,7 @@
 ЁЯФм EVALUATION: SYMSPELL SYMMETRIC DELETE VS EDIT-1 B-TREE ON TRAIN/TEST (500/500)
 ================================================================================
 Dictionary contains 82897 words.
-Sampling words from hadiths_words (length >= 5, ndoc >= 5)...
+Sampling words from documents_words (length >= 5, ndoc >= 5)...
 Generated 1000 clean non-word typos.
 Split: 500 train / 500 test.
 
