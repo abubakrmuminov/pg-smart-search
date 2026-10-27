@@ -5,7 +5,7 @@
  */
 import { Pool } from 'pg';
 
-const ROWS = Number(process.env.ROWS || '1_000_000');
+const ROWS = Number((process.env.ROWS || '1000000').replace(/_/g, ''));
 const BATCH_SIZE = 5_000;
 
 const SAMPLE_TEXTS = [

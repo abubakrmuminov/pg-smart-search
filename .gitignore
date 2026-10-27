@@ -11,4 +11,5 @@ portal/
 bench-logs.txt
 chat
 *.cpuprofile
-!bench/raw/*.cpuprofile
+!bench/raw/*.cpuprofile
+*.heapsnapshot

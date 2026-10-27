@@ -20,19 +20,19 @@
 
 | Concurrency | Throughput | Avg Latency | p50 | p90 | p95 | p99 | Node CPU/Query | Event Loop p50 | Active DB Backends |
 |:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| **C=1** | **169 rps** | 5.92 ms | 5.35 ms | 9.35 ms | 11.15 ms | 15.85 ms | 1.320 ms | 1.69 ms | 0.5 |
-| **C=8** | **775 rps** | 10.32 ms | 9.15 ms | 16.75 ms | 20.35 ms | 29.95 ms | 1.233 ms | 1.24 ms | 4.4 |
-| **C=32** | **923 rps** | 34.67 ms | 35.95 ms | 49.85 ms | 56.85 ms | 84.95 ms | 1.064 ms | 8.03 ms | 7.4 |
-| **C=64** | **940 rps** | 67.94 ms | 78.25 ms | 91.15 ms | 97.45 ms | 112.95 ms | 1.133 ms | 22.84 ms | 5.2 |
+| **C=1** | **169 rps** | 5.92 ms | 5.35 ms | 9.35 ms | 11.15 ms | 17.85 ms | 1.277 ms | 1.69 ms | 0.5 |
+| **C=8** | **775 rps** | 10.32 ms | 9.15 ms | 16.75 ms | 20.35 ms | 33.05 ms | 1.228 ms | 1.24 ms | 4.5 |
+| **C=32** | **923 rps** | 34.67 ms | 35.95 ms | 49.85 ms | 61.45 ms | 84.95 ms | 1.064 ms | 8.03 ms | 7.4 |
+| **C=64** | **908 rps** | 70.42 ms | 78.75 ms | 96.05 ms | 109.25 ms | 174.45 ms | 1.146 ms | 22.23 ms | 5.4 |
 
 ### Hot Search (In-Memory Cached — Single Round-Trip Protection)
 
 | Concurrency | Throughput | Avg Latency | p50 | p95 | p99 |
 |:---:|:---:|:---:|:---:|:---:|:---:|
-| **C=1** | **45 366 rps** | 0.022 ms | 0.028 ms | 0.033 ms | 0.052 ms |
-| **C=8** | **43 737 rps** | 0.182 ms | 0.177 ms | 0.238 ms | 0.367 ms |
-| **C=32** | **43 352 rps** | 0.738 ms | 0.713 ms | 0.968 ms | 1.298 ms |
-| **C=64** | **44 088 rps** | 1.451 ms | 1.393 ms | 1.983 ms | 2.527 ms |
+| **C=1** | **44 661 rps** | 0.022 ms | 0.028 ms | 0.033 ms | 0.052 ms |
+| **C=8** | **43 398 rps** | 0.184 ms | 0.177 ms | 0.253 ms | 0.367 ms |
+| **C=32** | **42 331 rps** | 0.755 ms | 0.723 ms | 1.028 ms | 1.298 ms |
+| **C=64** | **41 933 rps** | 1.526 ms | 1.463 ms | 2.007 ms | 2.933 ms |
 
 ## 2. Ultra-Frequent Lexemes Benchmark: `recency_pk` vs Safe GIN Bitmap
 
@@ -103,7 +103,7 @@ Evaluated across 500 Train (1-edit), 500 Test (1-edit), and 200 strictly 2-edit 
 
 ## 4. Top-3 Slowest `fts_corrected` Queries at C=1 (Deduped & Stem-Routed)
 
-Verified execution times and EXPLAIN plans from `bench/raw/explain_slowest_c1.log`:
+Verified execution times and EXPLAIN plans from `bench/raw/explain_slowest_c1.log` (re-captured after rename, warm cache):
 
 | # | Query | Corrected | Word ndoc (Routed by Stem > 3000) | Order By | FTS Time | Actual Execution Time | Plan Type |
 |:---|:---|:---|:---:|:---|:---:|:---:|:---|
@@ -114,7 +114,7 @@ Verified execution times and EXPLAIN plans from `bench/raw/explain_slowest_c1.lo
 ## 5. SQL Round-Trips & `pg_stat_statements` Breakdown
 
 ### Phase C=1 Cold Execution Breakdown
-During C=1 Cold benchmark: **16110 total SQL calls** across 5066 searches (**3.18 SQL calls / search**).
+During C=1 Cold benchmark: **15982 total SQL calls** across 5066 searches (**3.12 SQL calls / search**).
 
 | Query Pattern | Calls | Total (ms) | Mean (ms) | Rows |
 |:---|:---:|:---:|:---:|:---:|
@@ -129,7 +129,7 @@ During C=1 Cold benchmark: **16110 total SQL calls** across 5066 searches (**3.1
 
 
 ### Phase C=32 Cold Execution Breakdown
-During C=32 Cold benchmark: **88935 total SQL calls** across 27698 searches (**3.21 SQL calls / search**).
+During C=32 Cold benchmark: **88935 total SQL calls** across 27698 searches (**3.16 SQL calls / search**).
 
 | Query Pattern | Calls | Total (ms) | Mean (ms) | Rows |
 |:---|:---:|:---:|:---:|:---:|
@@ -199,9 +199,9 @@ In the `pg_stat_statements` tables above, two queries appear with `SELECT *, $4 
 - **Single-Core Node.js Ceiling:** Uncached cold throughput scales linearly up to $C=32$, reaching **923 RPS** with zero cache hits across 1,000,000 rows. At this point, CPU utilization of the single Node.js process reaches saturation:
   $$\text{Throughput} \times \text{Node CPU/Query} = 923\text{ RPS} \times 1.064\text{ ms} \approx 1{,}000\text{ ms CPU/sec}$$
   This proves that the single V8 event loop thread is utilizing 100% of one CPU core.
-- **Database Connection Pool Capacity:** The database connection pool (`pool.max = 80`) is **not** saturated. At $C=32$, average active backends in PostgreSQL are **7.4** (and **5.2** at $C=64$) out of 80 pool connections. Little's Law ($C / \text{Throughput} = \text{Avg Latency}$) demonstrates that the queuing delay at $C=64$ occurs in front of the single Node.js event loop thread waiting for V8 CPU execution, not in the database connection pool.
+- **Database Connection Pool Capacity:** The database connection pool (`pool.max = 80`) is **not** saturated. At $C=32$, average active backends in PostgreSQL are **7.4** (and **5.4** at $C=64$) out of 80 pool connections. Little's Law ($C / \text{Throughput} = \text{Avg Latency}$) demonstrates that the queuing delay at $C=64$ occurs in front of the single Node.js event loop thread waiting for V8 CPU execution, not in the database connection pool.
 - **Horizontal Scaling Past 1,000 RPS:** To scale cold throughput beyond 1,000 uncached RPS, run multiple Node.js worker processes via `cluster` mode or deploy horizontal container replicas behind a load balancer.
-- **Why Hot Search Reached ~45 366 RPS:**
+- **Why Hot Search Reached ~44 661 RPS:**
   1. In-memory LRU cache fast-path in `MemoryCacheProvider` eliminates all database round-trips and serialization overhead.
   2. Non-blocking asynchronous I/O and elimination of synchronous subprocess execution allows the Node.js event loop to process microsecond cached requests at full CPU speed.
   3. Reference-counted in-flight request deduplication prevents redundant lookups.
@@ -215,10 +215,10 @@ At $C=32$ and $C=64$, the median ($p50$) is slightly higher than the arithmetic 
 ## 8. Errata & Historical Rectifications
 
 1. **Backward Scan Record:** The worst-case unconstrained B-Tree backward scan spike observed during early testing was **12.8 seconds** (not 30 seconds).
-2. **Single-Query CPU Time:** The target of `cpuMsPerQuery < 1.5 ms` was achieved across **all** tested concurrency levels (C=1: 1.320 ms, C=8: 1.233 ms, C=32: 1.064 ms, C=64: 1.133 ms).
+2. **Single-Query CPU Time:** The target of `cpuMsPerQuery < 1.5 ms` was achieved across **all** tested concurrency levels (C=1: 1.277 ms, C=8: 1.228 ms, C=32: 1.064 ms, C=64: 1.146 ms).
 3. **Memory Leak Log Timestamp:** The 5-minute memory stability test in `bench/raw/cold_memory_leak_test.log` was performed under continuous C=8 cold workload with zero memory leaks.
 4. **Zero `SELECT set_config` Calls:** In v3.0.0, `SELECT set_config` was completely eliminated (0 calls) by setting the permissive threshold in connection startup options and enforcing the dynamic similarity threshold directly in SQL query parameters. Physical connections were not churned (`totalConnects = 81`, exactly matching pool max).
-5. **Query Cancellations in Statistics:** Queries cancelled via `pg_cancel_backend` (8 987 calls recorded in `pg_stat_statements`) are terminated with PostgreSQL signal 57014 (`query_canceled`) when a parallel winning branch returns first.
+5. **Query Cancellations in Statistics:** Queries cancelled via `pg_cancel_backend` (9 415 calls recorded in `pg_stat_statements`) are terminated with PostgreSQL signal 57014 (`query_canceled`) when a parallel winning branch returns first.
 
 ## 9. Roadmap for v3.1
 

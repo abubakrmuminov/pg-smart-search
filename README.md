@@ -29,24 +29,24 @@ Duration: 30 seconds benchmark + 5 seconds warmup per concurrency level.
 
 | Concurrency | Avg Latency | p50 Latency | p95 Latency | p99 Latency | Cold Throughput | Queries Executed |
 | :---------- | :---------- | :---------- | :---------- | :---------- | :-------------- | :--------------- |
-| 1 worker    | 5.92 ms     | 5.35 ms     | 11.15 ms    | 15.85 ms    | 169 req/s       | 5,066            |
-| 8 workers   | 10.32 ms    | 9.15 ms     | 20.35 ms    | 29.95 ms    | 775 req/s       | 23,251           |
-| 32 workers  | 34.67 ms    | 35.95 ms    | 56.85 ms    | 84.95 ms    | 923 req/s       | 27,698           |
-| 64 workers  | 67.94 ms    | 78.25 ms    | 97.45 ms    | 112.95 ms   | 940 req/s       | 28,276           |
+| 1 worker    | 5.92 ms     | 5.35 ms     | 11.15 ms    | 17.85 ms    | 169 req/s       | 5,066            |
+| 8 workers   | 10.32 ms    | 9.15 ms     | 20.35 ms    | 33.05 ms    | 775 req/s       | 23,251           |
+| 32 workers  | 34.67 ms    | 35.95 ms    | 61.45 ms    | 84.95 ms    | 923 req/s       | 27,698           |
+| 64 workers  | 70.42 ms    | 78.75 ms    | 109.25 ms   | 174.45 ms   | 908 req/s       | 27,285           |
 
 > **Testbed Hardware & Environment**: AMD Ryzen 5 5500U (6C/12T, 15W TDP, AC power / Max Performance mode), 16 GB RAM, Docker Desktop + WSL2, PostgreSQL 16-alpine.
-> **Single-Core Architecture & Scaling**: At $C=32$, cold throughput reaches **923–1,040 RPS per Node.js process** (Pass 1: 923 RPS, Pass 2: 1,040 RPS) across 1M rows with zero cache hits, driven by SymSpell in-memory candidate generation, B-Tree bounded backward scans (`recency_pk`), and elimination of per-query GUC round-trips.
-> The throughput plateau at $C \ge 32$ is strictly the 100% saturation of a single Node.js V8 event loop thread ($923\text{ RPS} \times 1.064\text{ ms} \approx 1{,}000\text{ ms CPU/sec}$). The database connection pool is not exhausted (average active backends: $5.2 - 7.4$ out of $80$ pool connections).
+> **Single-Core Architecture & Scaling**: At $C=32$, cold throughput reaches **~920 cold RPS per Node.js process** (Pass 1: 923 RPS, Pass 2: 1,040 RPS, Pass 3: 836 RPS; 3-pass median: 923 RPS) across 1M rows with zero cache hits, driven by SymSpell in-memory candidate generation, B-Tree bounded backward scans (`recency_pk`), and elimination of per-query GUC round-trips.
+> The throughput plateau at $C \ge 32$ is strictly the 100% saturation of a single Node.js V8 event loop thread ($923\text{ RPS} \times 1.064\text{ ms} \approx 1{,}000\text{ ms CPU/sec}$). The database connection pool is not exhausted (average active backends: $5.4 - 7.4$ out of $80$ pool connections).
 > To scale further beyond 1,000+ uncached RPS, run multiple worker processes via Node.js `cluster` mode or horizontal container replicas.
 
 ### Hot Search (in-memory cache, zero DB I/O)
 
 | Concurrency | Avg Latency | p50 Latency | p95 Latency | p99 Latency | Hot Throughput  | Queries Executed |
 | :---------- | :---------- | :---------- | :---------- | :---------- | :-------------- | :--------------- |
-| 1 worker    | 0.022 ms    | 0.028 ms    | 0.033 ms    | 0.052 ms    | 45,366 req/s    | 1,360,985        |
-| 8 workers   | 0.182 ms    | 0.177 ms    | 0.238 ms    | 0.367 ms    | 43,737 req/s    | 1,312,135        |
-| 32 workers  | 0.738 ms    | 0.713 ms    | 0.968 ms    | 1.298 ms    | 43,352 req/s    | 1,300,564        |
-| 64 workers  | 1.451 ms    | 1.393 ms    | 1.983 ms    | 2.527 ms    | 44,088 req/s    | 1,322,654        |
+| 1 worker    | 0.022 ms    | 0.028 ms    | 0.033 ms    | 0.052 ms    | 44,661 req/s    | 1,339,839        |
+| 8 workers   | 0.184 ms    | 0.177 ms    | 0.253 ms    | 0.367 ms    | 43,398 req/s    | 1,301,949        |
+| 32 workers  | 0.755 ms    | 0.723 ms    | 1.028 ms    | 1.298 ms    | 42,331 req/s    | 1,269,925        |
+| 64 workers  | 1.526 ms    | 1.463 ms    | 2.007 ms    | 2.933 ms    | 41,933 req/s    | 1,257,997        |
 
 \*Raw data, execution plans, and V8 profiles are stored in [`bench/results-3.0.0.json`](./bench/results-3.0.0.json) and [`bench/raw/`](./bench/raw/).
 

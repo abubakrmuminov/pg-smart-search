@@ -1,4 +1,4 @@
-=== EXPLAIN (ANALYZE, BUFFERS) for Top-3 Slowest fts_corrected (C=1) ===
+=== EXPLAIN (ANALYZE, BUFFERS) for Top-3 Slowest fts_corrected (C=1) (re-captured after rename, warm cache) ===
 Date: 2026-10-23T08:54:00.000Z
 
 ------------------------------------------------------------

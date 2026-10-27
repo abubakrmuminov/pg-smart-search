@@ -17,16 +17,18 @@
       "p50": 5.35,
       "p90": 9.35,
       "p95": 11.15,
-      "p99": 15.85,
+      "p99": 17.85,
       "throughput": 169,
-      "cpuMsPerQuery": 1.32,
+      "cpuMsPerQuery": 1.277,
       "eventLoopDelay": {
         "min": 0,
         "p50": 1.69,
-        "p95": 4.33,
+        "p90": 0,
+        "p95": 4.46,
         "p99": 9.26,
-        "max": 16.88,
-        "mean": 1.99
+        "max": 16.67,
+        "mean": 2.02,
+        "stddev": 0
       },
       "poolStats": {
         "avgTotal": 2,
@@ -40,8 +42,8 @@
         "maxActiveBackends": 2
       },
       "dedupHits": 0,
-      "totalSqlCalls": 16110,
-      "sqlCallsPerSearch": 3.18,
+      "totalSqlCalls": 15982,
+      "sqlCallsPerSearch": 3.12,
       "pgStatStatements": [
         {
           "query": "SELECT * \n            FROM \"documents\"\n            WHERE (\"text\" ILIKE $4 || $1 || $5)\n            ORDER BY \"id\" ASC\n            LIMIT $2 OFFSET $3",
@@ -241,16 +243,18 @@
       "p50": 9.15,
       "p90": 16.75,
       "p95": 20.35,
-      "p99": 29.95,
+      "p99": 33.05,
       "throughput": 775,
-      "cpuMsPerQuery": 1.233,
+      "cpuMsPerQuery": 1.228,
       "eventLoopDelay": {
         "min": 0.01,
         "p50": 1.24,
+        "p90": 0,
         "p95": 2.47,
         "p99": 3.6,
-        "max": 14.27,
-        "mean": 1.36
+        "max": 15.66,
+        "mean": 1.36,
+        "stddev": 0
       },
       "poolStats": {
         "avgTotal": 16,
@@ -260,12 +264,12 @@
         "totalConnects": 16
       },
       "dbActivity": {
-        "avgActiveBackends": 4.4,
-        "maxActiveBackends": 11
+        "avgActiveBackends": 4.5,
+        "maxActiveBackends": 10
       },
       "dedupHits": 0,
       "totalSqlCalls": 74549,
-      "sqlCallsPerSearch": 3.21,
+      "sqlCallsPerSearch": 3.15,
       "pgStatStatements": [
         {
           "query": "SELECT * \n            FROM \"documents\"\n            WHERE (\"text\" ILIKE $4 || $1 || $5)\n            ORDER BY \"id\" ASC\n            LIMIT $2 OFFSET $3",
@@ -464,17 +468,19 @@
       "avg": 34.67,
       "p50": 35.95,
       "p90": 49.85,
-      "p95": 56.85,
+      "p95": 61.45,
       "p99": 84.95,
       "throughput": 923,
       "cpuMsPerQuery": 1.064,
       "eventLoopDelay": {
         "min": 0.01,
         "p50": 8.03,
+        "p90": 0,
         "p95": 13.48,
         "p99": 16.38,
-        "max": 47.84,
-        "mean": 7.43
+        "max": 32.6,
+        "mean": 7.43,
+        "stddev": 0
       },
       "poolStats": {
         "avgTotal": 53,
@@ -487,9 +493,9 @@
         "avgActiveBackends": 7.4,
         "maxActiveBackends": 25
       },
-      "dedupHits": 0,
+      "dedupHits": 62,
       "totalSqlCalls": 88935,
-      "sqlCallsPerSearch": 3.21,
+      "sqlCallsPerSearch": 3.16,
       "pgStatStatements": [
         {
           "query": "SELECT * \n            FROM \"documents\"\n            WHERE (\"text\" ILIKE $4 || $1 || $5)\n            ORDER BY \"id\" ASC\n            LIMIT $2 OFFSET $3",
@@ -684,220 +690,220 @@
       }
     },
     "64": {
-      "queriesExecuted": 28276,
-      "avg": 67.94,
-      "p50": 78.25,
-      "p90": 91.15,
-      "p95": 97.45,
-      "p99": 112.95,
-      "throughput": 940,
-      "cpuMsPerQuery": 1.133,
+      "queriesExecuted": 27285,
+      "avg": 70.42,
+      "p50": 78.75,
+      "p90": 96.05,
+      "p95": 109.25,
+      "p99": 174.45,
+      "throughput": 908,
+      "cpuMsPerQuery": 1.146,
       "eventLoopDelay": {
-        "min": 0.22,
-        "p50": 22.84,
-        "p95": 28.26,
-        "p99": 32.1,
-        "max": 38.44,
-        "mean": 22.19
+        "min": 0.01,
+        "p50": 22.23,
+        "p90": 0,
+        "p95": 29.49,
+        "p99": 36.37,
+        "max": 48.1,
+        "mean": 19.37,
+        "stddev": 0
       },
       "poolStats": {
         "avgTotal": 80,
-        "avgIdle": 1,
-        "avgWaiting": 3.9,
-        "maxWaiting": 15,
-        "totalConnects": 80
+        "avgIdle": 0.3,
+        "avgWaiting": 4.1,
+        "maxWaiting": 13,
+        "totalConnects": 84
       },
       "dbActivity": {
-        "avgActiveBackends": 5.2,
-        "maxActiveBackends": 18
+        "avgActiveBackends": 5.4,
+        "maxActiveBackends": 33
       },
-      "dedupHits": 0,
-      "totalSqlCalls": 90542,
-      "sqlCallsPerSearch": 3.2,
+      "dedupHits": 69,
+      "totalSqlCalls": 86057,
+      "sqlCallsPerSearch": 3.15,
       "pgStatStatements": [
         {
           "query": "SELECT * \n            FROM \"documents\"\n            WHERE (\"text\" ILIKE $4 || $1 || $5)\n            ORDER BY \"id\" ASC\n            LIMIT $2 OFFSET $3",
-          "calls": "20001",
-          "total_ms": "63895.82",
-          "mean_ms": "3.19",
-          "rows": "127240"
-        },
-        {
-          "query": "SELECT *,\n                       $4 as relevance\n                       \n                FROM \"documents\"\n                WHERE (\"search_vector\") @@ websearch_to_tsquery($5, $1) \n                ORDER BY (\"id\" + $6) DESC\n                LIMIT $2 OFFSET $3",
-          "calls": "1966",
-          "total_ms": "30204.77",
-          "mean_ms": "15.36",
-          "rows": "41286"
+          "calls": "18758",
+          "total_ms": "60681.37",
+          "mean_ms": "3.23",
+          "rows": "117403"
         },
         {
           "query": "SELECT *,\n                       ts_rank(\"search_vector\", websearch_to_tsquery($4, $1), $5) as relevance\n                       \n                FROM \"documents\"\n                WHERE (\"search_vector\") @@ websearch_to_tsquery($6, $1) \n                ORDER BY relevance DESC\n                LIMIT $2 OFFSET $3",
-          "calls": "35659",
-          "total_ms": "28118.01",
-          "mean_ms": "0.79",
-          "rows": "284602"
+          "calls": "35391",
+          "total_ms": "46632.36",
+          "mean_ms": "1.32",
+          "rows": "319273"
+        },
+        {
+          "query": "SELECT *,\n                       $4 as relevance\n                       \n                FROM \"documents\"\n                WHERE (\"search_vector\") @@ websearch_to_tsquery($5, $1) \n                ORDER BY (\"id\" + $6) DESC\n                LIMIT $2 OFFSET $3",
+          "calls": "900",
+          "total_ms": "20436.78",
+          "mean_ms": "22.71",
+          "rows": "18900"
         },
         {
           "query": "SELECT word, ndoc, similarity(word, $1) as sim\n                             FROM \"documents_words\"\n                             WHERE word % $1 AND similarity(word, $1) >= $3 AND abs(length(word) - length($1)) <= $4 AND ndoc >= $2\n                             ORDER BY similarity(word, $1) DESC\n                             LIMIT $5",
-          "calls": "9681",
-          "total_ms": "5639.40",
-          "mean_ms": "0.58",
-          "rows": "22440"
+          "calls": "8322",
+          "total_ms": "3616.43",
+          "mean_ms": "0.43",
+          "rows": "15430"
         },
         {
           "query": "SELECT DISTINCT word, ndoc \n                             FROM \"documents_words_deletes\" \n                             WHERE delete_variant = ANY($1::text[]) AND ndoc >= $2",
-          "calls": "20001",
-          "total_ms": "2577.67",
-          "mean_ms": "0.13",
-          "rows": "37707"
-        },
-        {
-          "query": "SELECT pg_cancel_backend($1)",
-          "calls": "3090",
-          "total_ms": "181.06",
-          "mean_ms": "0.06",
-          "rows": "3090"
+          "calls": "18758",
+          "total_ms": "2662.46",
+          "mean_ms": "0.14",
+          "rows": "45242"
         },
         {
           "query": "SELECT *,\n                           $4 as relevance\n                           \n                    FROM \"documents\"\n                    WHERE (\"search_vector\") @@ websearch_to_tsquery($5, $1)  AND \"id\" > (SELECT coalesce(max(\"id\"), $6) - $7 FROM \"documents\")\n                    ORDER BY \"id\" DESC\n                    LIMIT $2 OFFSET $3",
-          "calls": "142",
-          "total_ms": "136.93",
-          "mean_ms": "0.96",
-          "rows": "2982"
+          "calls": "406",
+          "total_ms": "317.54",
+          "mean_ms": "0.78",
+          "rows": "8526"
+        },
+        {
+          "query": "SELECT pg_cancel_backend($1)",
+          "calls": "3518",
+          "total_ms": "224.81",
+          "mean_ms": "0.06",
+          "rows": "3518"
         },
         {
           "query": "SELECT q.tok, q.lex, COALESCE(l.ndoc, $3)::int as ndoc, COALESCE(l.ndoc_recent, $4)::int as ndoc_recent\n                     FROM (SELECT tok, (tsvector_to_array(to_tsvector($2::regconfig, tok)))[$5] as lex FROM unnest($1::text[]) as tok) q\n                     LEFT JOIN \"documents_lexemes\" l ON l.lexeme = q.lex",
-          "calls": "1",
-          "total_ms": "2.86",
-          "mean_ms": "2.86",
-          "rows": "1"
+          "calls": "3",
+          "total_ms": "0.82",
+          "mean_ms": "0.27",
+          "rows": "3"
         }
       ],
       "categories": {
-        "substring": {
-          "count": 7074,
-          "p50": 81.05,
-          "p95": 102.25,
-          "p99": 175.85,
-          "rps": 235.2
-        },
         "exact": {
-          "count": 7071,
-          "p50": 28.95,
-          "p95": 44.85,
-          "p99": 55.95,
-          "rps": 235.1
+          "count": 6820,
+          "p50": 29.65,
+          "p95": 48.35,
+          "p99": 88.95,
+          "rps": 227
+        },
+        "substring": {
+          "count": 6817,
+          "p50": 81.05,
+          "p95": 115.35,
+          "p99": 200.85,
+          "rps": 226.9
         },
         "typo": {
-          "count": 7065,
-          "p50": 82.05,
-          "p95": 101.85,
-          "p99": 115.45,
-          "rps": 234.9
+          "count": 6826,
+          "p50": 82.55,
+          "p95": 117.25,
+          "p99": 208.25,
+          "rps": 227.2
         },
         "miss": {
-          "count": 7066,
-          "p50": 79.25,
-          "p95": 95.45,
-          "p99": 106.45,
-          "rps": 234.9
+          "count": 6822,
+          "p50": 80.15,
+          "p95": 112.35,
+          "p99": 162.05,
+          "rps": 227.1
         }
       },
       "paths": {
         "fts_relevance": {
-          "count": 7214,
-          "p50": 27.95,
-          "p95": 36.35,
-          "p99": 43.85,
-          "rps": 239.8
+          "count": 7910,
+          "p50": 28.95,
+          "p95": 42.75,
+          "p99": 78.05,
+          "rps": 263.3
         },
         "fts_recency": {
-          "count": 988,
-          "p50": 42.15,
-          "p95": 57.15,
-          "p99": 77.75,
-          "rps": 32.8
-        },
-        "standard": {
-          "count": 6436,
-          "p50": 81.85,
-          "p95": 103.75,
-          "p99": 182.35,
-          "rps": 214
+          "count": 478,
+          "p50": 44.05,
+          "p95": 71.75,
+          "p99": 197.35,
+          "rps": 15.9
         },
         "miss": {
-          "count": 7137,
-          "p50": 79.35,
-          "p95": 95.45,
-          "p99": 106.45,
-          "rps": 237.3
+          "count": 6823,
+          "p50": 80.15,
+          "p95": 112.35,
+          "p99": 162.05,
+          "rps": 227.1
+        },
+        "standard": {
+          "count": 5796,
+          "p50": 82.45,
+          "p95": 118.55,
+          "p99": 215.65,
+          "rps": 192.9
         },
         "dictionary_fuzzy": {
-          "count": 6430,
-          "p50": 82.75,
-          "p95": 102.65,
-          "p99": 116.25,
-          "rps": 213.8
+          "count": 6142,
+          "p50": 83.55,
+          "p95": 120.05,
+          "p99": 220.25,
+          "rps": 204.4
         },
         "fts_recency_pk": {
-          "count": 71,
-          "p50": 28.95,
-          "p95": 37.45,
-          "p99": 117.85,
-          "rps": 2.4
+          "count": 136,
+          "p50": 27.75,
+          "p95": 39.75,
+          "p99": 55.85,
+          "rps": 4.5
         }
       },
       "matrix": {
-        "substring": {
-          "fts_relevance": 637,
-          "standard": 6365,
-          "fts_recency": 71,
-          "dictionary_fuzzy": 1
-        },
         "exact": {
-          "fts_relevance": 6083,
-          "fts_recency": 917,
-          "fts_recency_pk": 71
+          "fts_relevance": 6274,
+          "fts_recency": 410,
+          "fts_recency_pk": 136
+        },
+        "substring": {
+          "fts_relevance": 953,
+          "standard": 5796,
+          "fts_recency": 68
         },
         "typo": {
-          "fts_relevance": 494,
-          "dictionary_fuzzy": 6429,
-          "standard": 71,
-          "miss": 71
+          "fts_relevance": 683,
+          "dictionary_fuzzy": 6142,
+          "miss": 1
         },
         "miss": {
-          "miss": 7066
+          "miss": 6822
         }
       },
       "stages": {
         "total": {
-          "count": 107,
-          "p50": 92.87,
-          "p95": 117.13,
-          "avg": 93.89
+          "count": 112,
+          "p50": 91.44,
+          "p95": 116.75,
+          "avg": 94.5
         },
         "fts_first": {
-          "count": 107,
-          "p50": 28.03,
-          "p95": 42.34,
-          "avg": 30.02
+          "count": 112,
+          "p50": 30.18,
+          "p95": 39.03,
+          "avg": 30.22
         },
         "dict_lookup": {
-          "count": 107,
-          "p50": 28.72,
-          "p95": 40.69,
-          "avg": 30.15
+          "count": 112,
+          "p50": 30.04,
+          "p95": 37.52,
+          "avg": 29.99
         },
         "ilike": {
-          "count": 107,
-          "p50": 30.75,
-          "p95": 42.05,
-          "avg": 32.17
+          "count": 112,
+          "p50": 31.13,
+          "p95": 40.84,
+          "avg": 31.59
         },
         "fts_corrected": {
-          "count": 107,
-          "p50": 30.73,
-          "p95": 48.28,
-          "avg": 33.45
+          "count": 112,
+          "p50": 32.7,
+          "p95": 48.11,
+          "avg": 33.98
         }
       },
       "docker": {
@@ -909,218 +915,218 @@
   },
   "hot": {
     "1": {
-      "queriesExecuted": 1360994,
+      "queriesExecuted": 1339839,
       "avg": 0.022,
       "p50": 0.028,
       "p90": 0.028,
       "p95": 0.033,
       "p99": 0.052,
-      "throughput": 45366,
+      "throughput": 44661,
       "cpuMsPerQuery": 0.022,
       "paths": {
-        "standard": {
-          "count": 309627,
-          "p50": 0.028,
-          "p95": 0.033,
-          "p99": 0.052,
-          "rps": 10320.9
-        },
         "fts_relevance": {
-          "count": 347058,
-          "p50": 0.028,
-          "p95": 0.033,
-          "p99": 0.058,
-          "rps": 11568.6
-        },
-        "dictionary_fuzzy": {
-          "count": 309624,
+          "count": 365104,
           "p50": 0.028,
           "p95": 0.037,
-          "p99": 0.063,
-          "rps": 10320.8
+          "p99": 0.052,
+          "rps": 12170.1
+        },
+        "standard": {
+          "count": 284717,
+          "p50": 0.022,
+          "p95": 0.037,
+          "p99": 0.052,
+          "rps": 9490.5
+        },
+        "fts_recency": {
+          "count": 43541,
+          "p50": 0.028,
+          "p95": 0.043,
+          "p99": 0.052,
+          "rps": 1451.4
+        },
+        "dictionary_fuzzy": {
+          "count": 308166,
+          "p50": 0.028,
+          "p95": 0.043,
+          "p99": 0.058,
+          "rps": 10272.2
         },
         "miss": {
-          "count": 343648,
+          "count": 334962,
           "p50": 0.007,
           "p95": 0.007,
           "p99": 0.018,
-          "rps": 11454.9
-        },
-        "fts_recency": {
-          "count": 47635,
-          "p50": 0.028,
-          "p95": 0.037,
-          "p99": 0.063,
-          "rps": 1587.8
+          "rps": 11165.3
         },
         "fts_recency_pk": {
-          "count": 3402,
+          "count": 3349,
           "p50": 0.028,
-          "p95": 0.037,
-          "p99": 0.063,
-          "rps": 113.4
+          "p95": 0.043,
+          "p99": 0.052,
+          "rps": 111.6
         }
       }
     },
     "8": {
-      "queriesExecuted": 1312103,
-      "avg": 0.182,
+      "queriesExecuted": 1301949,
+      "avg": 0.184,
       "p50": 0.177,
       "p90": 0.223,
-      "p95": 0.238,
+      "p95": 0.253,
       "p99": 0.367,
-      "throughput": 43737,
+      "throughput": 43398,
       "cpuMsPerQuery": 0.023,
       "paths": {
-        "standard": {
-          "count": 298509,
-          "p50": 0.182,
-          "p95": 0.242,
-          "p99": 0.378,
-          "rps": 9950.3
-        },
         "fts_relevance": {
-          "count": 334586,
-          "p50": 0.177,
-          "p95": 0.238,
-          "p99": 0.372,
-          "rps": 11152.8
+          "count": 354778,
+          "p50": 0.182,
+          "p95": 0.258,
+          "p99": 0.352,
+          "rps": 11825.9
         },
-        "dictionary_fuzzy": {
-          "count": 298502,
-          "p50": 0.188,
-          "p95": 0.247,
-          "p99": 0.388,
-          "rps": 9950.1
-        },
-        "miss": {
-          "count": 331302,
-          "p50": 0.163,
-          "p95": 0.223,
-          "p99": 0.338,
-          "rps": 11043.4
+        "standard": {
+          "count": 276662,
+          "p50": 0.182,
+          "p95": 0.263,
+          "p99": 0.357,
+          "rps": 9222
         },
         "fts_recency": {
-          "count": 45924,
-          "p50": 0.168,
-          "p95": 0.238,
-          "p99": 0.372,
-          "rps": 1530.8
+          "count": 42314,
+          "p50": 0.182,
+          "p95": 0.258,
+          "p99": 0.348,
+          "rps": 1410.5
+        },
+        "dictionary_fuzzy": {
+          "count": 299449,
+          "p50": 0.182,
+          "p95": 0.263,
+          "p99": 0.357,
+          "rps": 9981.6
+        },
+        "miss": {
+          "count": 325491,
+          "p50": 0.163,
+          "p95": 0.233,
+          "p99": 0.318,
+          "rps": 10849.7
         },
         "fts_recency_pk": {
-          "count": 3280,
-          "p50": 0.228,
-          "p95": 0.288,
-          "p99": 0.458,
-          "rps": 109.3
+          "count": 3255,
+          "p50": 0.163,
+          "p95": 0.242,
+          "p99": 0.297,
+          "rps": 108.5
         }
       }
     },
     "32": {
-      "queriesExecuted": 1300558,
-      "avg": 0.738,
-      "p50": 0.713,
-      "p90": 0.828,
-      "p95": 0.968,
+      "queriesExecuted": 1269925,
+      "avg": 0.755,
+      "p50": 0.723,
+      "p90": 0.863,
+      "p95": 1.028,
       "p99": 1.298,
-      "throughput": 43352,
+      "throughput": 42331,
       "cpuMsPerQuery": 0.023,
       "paths": {
-        "standard": {
-          "count": 295881,
-          "p50": 0.718,
-          "p95": 0.973,
-          "p99": 1.308,
-          "rps": 9862.7
+        "dictionary_fuzzy": {
+          "count": 285734,
+          "p50": 0.723,
+          "p95": 1.028,
+          "p99": 1.288,
+          "rps": 9524.4
         },
         "fts_relevance": {
-          "count": 331642,
-          "p50": 0.718,
-          "p95": 0.968,
-          "p99": 1.298,
-          "rps": 11054.7
+          "count": 368279,
+          "p50": 0.728,
+          "p95": 1.038,
+          "p99": 1.302,
+          "rps": 12275.9
         },
-        "dictionary_fuzzy": {
-          "count": 295877,
-          "p50": 0.723,
-          "p95": 0.983,
-          "p99": 1.313,
-          "rps": 9862.5
+        "standard": {
+          "count": 269855,
+          "p50": 0.733,
+          "p95": 1.042,
+          "p99": 1.333,
+          "rps": 8995.2
         },
         "miss": {
-          "count": 328388,
-          "p50": 0.698,
-          "p95": 0.948,
-          "p99": 1.272,
-          "rps": 10946.2
+          "count": 317484,
+          "p50": 0.708,
+          "p95": 1.008,
+          "p99": 1.268,
+          "rps": 10582.8
         },
         "fts_recency": {
-          "count": 45519,
-          "p50": 0.703,
-          "p95": 0.943,
-          "p99": 1.288,
-          "rps": 1517.3
+          "count": 22224,
+          "p50": 0.763,
+          "p95": 1.042,
+          "p99": 1.328,
+          "rps": 740.8
         },
         "fts_recency_pk": {
-          "count": 3251,
-          "p50": 0.763,
-          "p95": 1.032,
-          "p99": 1.333,
-          "rps": 108.4
+          "count": 6349,
+          "p50": 0.708,
+          "p95": 1.012,
+          "p99": 1.238,
+          "rps": 211.6
         }
       }
     },
     "64": {
-      "queriesExecuted": 1322636,
-      "avg": 1.451,
-      "p50": 1.393,
-      "p90": 1.637,
-      "p95": 1.983,
-      "p99": 2.527,
-      "throughput": 44088,
-      "cpuMsPerQuery": 0.023,
+      "queriesExecuted": 1257997,
+      "avg": 1.526,
+      "p50": 1.463,
+      "p90": 1.677,
+      "p95": 2.007,
+      "p99": 2.933,
+      "throughput": 41933,
+      "cpuMsPerQuery": 0.024,
       "paths": {
-        "standard": {
-          "count": 300900,
-          "p50": 1.413,
-          "p95": 2.002,
-          "p99": 2.553,
-          "rps": 10030
-        },
         "fts_relevance": {
-          "count": 337275,
-          "p50": 1.393,
-          "p95": 1.978,
-          "p99": 2.518,
-          "rps": 11242.5
+          "count": 342805,
+          "p50": 1.468,
+          "p95": 2.018,
+          "p99": 2.933,
+          "rps": 11426.8
         },
-        "dictionary_fuzzy": {
-          "count": 300897,
-          "p50": 1.403,
-          "p95": 1.992,
-          "p99": 2.538,
-          "rps": 10029.9
-        },
-        "miss": {
-          "count": 333966,
-          "p50": 1.373,
-          "p95": 1.958,
-          "p99": 2.502,
-          "rps": 11132.2
+        "standard": {
+          "count": 267324,
+          "p50": 1.468,
+          "p95": 2.013,
+          "p99": 2.948,
+          "rps": 8910.8
         },
         "fts_recency": {
-          "count": 46292,
-          "p50": 1.353,
-          "p95": 1.938,
-          "p99": 2.482,
-          "rps": 1543.1
+          "count": 40885,
+          "p50": 1.478,
+          "p95": 2.027,
+          "p99": 2.993,
+          "rps": 1362.8
+        },
+        "dictionary_fuzzy": {
+          "count": 289339,
+          "p50": 1.463,
+          "p95": 2.007,
+          "p99": 2.933,
+          "rps": 9644.6
+        },
+        "miss": {
+          "count": 314499,
+          "p50": 1.448,
+          "p95": 1.988,
+          "p99": 2.908,
+          "rps": 10483.3
         },
         "fts_recency_pk": {
-          "count": 3306,
-          "p50": 1.458,
-          "p95": 2.067,
-          "p99": 2.667,
-          "rps": 110.2
+          "count": 3145,
+          "p50": 1.512,
+          "p95": 2.132,
+          "p99": 2.993,
+          "rps": 104.8
         }
       }
     }
