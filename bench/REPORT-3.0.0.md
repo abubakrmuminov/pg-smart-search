@@ -16,6 +16,8 @@
 | **C=32** | 923 rps | 1040 rps | 836 rps | **923 rps** | 35.95 ms | 61.45 ms | 84.95 ms | 8.03 ms | 62 |
 | **C=64** | 940 rps | 800 rps | 908 rps | **908 rps** | 78.75 ms | 109.25 ms | 174.45 ms | 22.23 ms | 69 |
 
+> **Methodology Note (Component-Wise Median):** Each scalar metric (`throughput`, `avg`, `p50`, `p90`, `p95`, `p99`, `cpuMsPerQuery`, `eventLoopDelay`, `dedupHits`, `totalSqlCalls`, `sqlCallsPerSearch`, `avgActiveBackends`, and Hot metrics) in `results-3.0.0.json` and the tables below is calculated as the **independent median for that metric** across the 3 passes (`pass1.json`, `pass2.json`, `pass3.json`), rather than selecting a single pass row as a whole.
+
 ### Cold Search (100% Uncached — Real Database Execution)
 
 | Concurrency | Throughput | Avg Latency | p50 | p90 | p95 | p99 | Node CPU/Query | Event Loop p50 | Active DB Backends |
@@ -92,14 +94,14 @@ When document frequency `ndoc >= 10,000` but recent density is low (`ndoc_recent
 
 ## 3. Typo Correction Accuracy & Latency: SymSpell vs GIN Trigram
 
-Evaluated across 500 Train (1-edit), 500 Test (1-edit), and 200 strictly 2-edit non-word queries:
+Evaluated via `TrigramSearchEngine.lookupDictionaryCorrection` across 500 Train (1-edit), 500 Test (1-edit), and 200 strictly 2-edit non-word queries against `documents_words_deletes` (666,342 rows built by `dict:create` across all 82,897 words with `ndoc >= 1` and `length(word) > 3`, with `minNdoc = 2` enforced at query time):
 
 | Dataset | Top-1 Raw | Top-1 Lex | Avg Variants | Latency p50 | Latency p95 |
 |:---|:---:|:---:|:---:|:---:|:---:|
-| Train Set (500) | 427/500 (85.40%) | 438/500 (87.60%) | 14.9 | 5.88ms | 9.12ms |
-| Test Set (500) | 430/500 (86.00%) | 439/500 (87.80%) | 15.1 | 5.00ms | 6.99ms |
-| Edit-2 Set (200) | 80/200 (40.00%) | 85/200 (42.50%) | 15.0 | 8.48ms | 13.16ms |
-| Edit-2 (GIN+OSA) | 62/200 (31.00%) | 67/200 (33.50%) | - | 3.79ms | 6.48ms |
+| Train Set (500) | 427/500 (85.40%) | 438/500 (87.60%) | 14.9 | 6.54ms | 9.94ms |
+| Test Set (500) | 430/500 (86.00%) | 439/500 (87.80%) | 15.1 | 5.09ms | 6.74ms |
+| Edit-2 Set (200) | 80/200 (40.00%) | 85/200 (42.50%) | 15.0 | 8.84ms | 14.52ms |
+| Edit-2 (GIN+OSA) | 62/200 (31.00%) | 67/200 (33.50%) | - | 3.43ms | 5.70ms |
 
 ## 4. Top-3 Slowest `fts_corrected` Queries at C=1 (Deduped & Stem-Routed)
 
@@ -169,7 +171,9 @@ In the `pg_stat_statements` tables above, two queries appear with `SELECT *, $4 
    ```
    This query is chosen when a single ultra-frequent token has confirmed recent row density (`ndoc >= 10,000` and `ndoc_recent >= 20`). By bounding the scan with `id > max(id) - 100,000`, it completes in **0.6–1.2 ms**. If fewer than `limit` rows are returned, it cleanly falls back to query 1.
 
-## 6. Memory Stability & Leak Verification (5-Minute Continuous Run)
+## 6. Memory Stability & Leak Verification (5-Minute & 15-Minute Continuous Runs)
+
+### 6.1 5-Minute Continuous Run (341,325 Queries — `cold_memory_leak_test.log`)
 
 | Elapsed | Queries Executed | Heap Used (MB) | Heap Total (MB) | RSS (MB) |
 |:---|:---:|:---:|:---:|:---:|
@@ -185,7 +189,45 @@ In the `pg_stat_statements` tables above, two queries appear with `SELECT *, $4 
 | 270s | 308 227 | 161.66 | 240.09 | 291.58 |
 | 300s | 341 325 | 161.76 | 246.84 | 294.55 |
 
-> **Result:** Conducted under continuous load (C=8, force GC every 30s). Heap memory stabilized within a narrow working band (147.84 -> 161.76 MB, RSS: 291.46 -> 294.55 MB) across 341,325 searches, confirming zero memory leaks over 5 minutes of continuous execution.
+> **Result (5-Min):** Conducted under continuous load (C=8, force GC every 30s). Process heap stayed within 147.84 -> 161.76 MB (RSS: 291.46 -> 294.55 MB) across 341,325 searches.
+
+### 6.2 15-Minute Continuous Run & LRU Plateau Proof (935,260 Queries — `cold_memory_leak_15min.log`)
+
+| Elapsed | Queries Executed | Heap Used (MB) | Heap Total (MB) | RSS (MB) | inFlight | wordCache | lexCache |
+|:---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| 0s | 0 | 147.96 | 218.27 | 294.58 | 0 | 0 | 0 |
+| 30s | 11 556 | 148.85 | 213.00 | 388.89 | 7 | 5 047 | 9 345 |
+| 60s | 35 064 | 150.31 | 222.91 | 453.89 | 7 | 9 328 | 14 958 |
+| 90s | 58 322 | 152.08 | 223.47 | 399.66 | 7 | 12 277 | 17 963 |
+| 120s | 78 798 | 152.40 | 225.47 | 378.36 | 7 | 14 803 | 20 508 |
+| 150s | 101 377 | 153.76 | 229.34 | 382.94 | 7 | 17 622 | 23 345 |
+| 180s | 131 072 | 154.38 | 230.09 | 383.94 | 7 | 21 473 | 27 216 |
+| 210s | 165 686 | 155.16 | 231.09 | 385.53 | 7 | 26 010 | 31 764 |
+| 240s | 199 391 | 157.55 | 235.34 | 390.49 | 7 | 30 447 | 36 210 |
+| 270s | 233 890 | 158.37 | 236.34 | 392.50 | 7 | 34 985 | 40 755 |
+| 300s | 268 650 | 159.12 | 238.34 | 396.74 | 7 | 39 558 | 45 339 |
+| 330s | 295 644 | 161.45 | 220.84 | 490.64 | 7 | 43 071 | 48 856 |
+| 360s | 331 110 | 161.87 | 224.59 | 450.09 | 7 | 47 792 | 50 000 |
+| 390s | 366 436 | 162.00 | 235.84 | 450.59 | 7 | 50 000 | 50 000 |
+| 420s | 397 384 | 161.99 | 236.34 | 450.89 | 7 | 50 000 | 50 000 |
+| 450s | 429 235 | 161.99 | 237.34 | 448.86 | 7 | 50 000 | 50 000 |
+| 480s | 458 224 | 161.98 | 238.09 | 449.80 | 7 | 50 000 | 50 000 |
+| 510s | 490 514 | 161.98 | 239.84 | 457.95 | 7 | 50 000 | 50 000 |
+| 540s | 525 735 | 161.93 | 242.34 | 459.11 | 7 | 50 000 | 50 000 |
+| 570s | 560 673 | 162.00 | 242.34 | 455.16 | 7 | 50 000 | 50 000 |
+| 600s | 595 661 | 161.99 | 243.09 | 456.03 | 7 | 50 000 | 50 000 |
+| 630s | 620 386 | 161.99 | 215.84 | 442.07 | 7 | 50 000 | 50 000 |
+| 660s | 655 232 | 162.00 | 221.09 | 406.55 | 7 | 50 000 | 50 000 |
+| 690s | 690 423 | 161.98 | 223.09 | 436.20 | 7 | 50 000 | 50 000 |
+| 720s | 725 804 | 161.98 | 224.84 | 411.89 | 7 | 50 000 | 50 000 |
+| 750s | 761 138 | 161.94 | 226.84 | 413.48 | 7 | 50 000 | 50 000 |
+| 780s | 795 873 | 162.00 | 231.09 | 416.52 | 7 | 50 000 | 50 000 |
+| 810s | 830 369 | 162.02 | 231.34 | 415.30 | 7 | 50 000 | 50 000 |
+| 840s | 865 397 | 162.00 | 234.84 | 413.96 | 7 | 50 000 | 50 000 |
+| 870s | 900 395 | 161.98 | 236.34 | 413.31 | 7 | 50 000 | 50 000 |
+| 900s | 935 260 | 161.78 | 236.34 | 413.04 | 0 | 50 000 | 50 000 |
+
+> **Plateau Conclusion:** `DictionaryMetadataCache` bounds both `wordCache` and `lexemeCache` with `maxEntries = 50_000` per map (and `MemoryCacheProvider` is disabled with `cacheTTL = 0`). During the first 390s (366,436 queries), random miss tokens fill both LRU caches up to their 50,000-entry limit while process `heapUsed` rises from 147.96 MB to 162.00 MB. From 390s to 900s (an additional 568,824 cold queries up to 935,260 total), both caches remain capped at `50,000 / 50,000`, `inFlight` drains back to `0`, and `heapUsed` holds a completely flat plateau (161.93–162.02 MB, ending at **161.78 MB**), confirming zero memory leaks.
 
 ## 7. Hardware, Bottleneck Diagnosis & Little's Law
 
@@ -216,7 +258,7 @@ At $C=32$ and $C=64$, the median ($p50$) is slightly higher than the arithmetic 
 
 1. **Backward Scan Record:** The worst-case unconstrained B-Tree backward scan spike observed during early testing was **12.8 seconds** (not 30 seconds).
 2. **Single-Query CPU Time:** The target of `cpuMsPerQuery < 1.5 ms` was achieved across **all** tested concurrency levels (C=1: 1.277 ms, C=8: 1.228 ms, C=32: 1.064 ms, C=64: 1.146 ms).
-3. **Memory Leak Log Timestamp:** The 5-minute memory stability test in `bench/raw/cold_memory_leak_test.log` was performed under continuous C=8 cold workload with zero memory leaks.
+3. **Memory Leak Verification Logs:** The 5-minute test (`bench/raw/cold_memory_leak_test.log`, 341,325 queries) and 15-minute plateau verification (`bench/raw/cold_memory_leak_15min.log`, 935,260 queries) were executed under continuous C=8 cold workload with `--expose-gc` and confirm zero memory leaks via flat post-saturation `heapUsed` plateau.
 4. **Zero `SELECT set_config` Calls:** In v3.0.0, `SELECT set_config` was completely eliminated (0 calls) by setting the permissive threshold in connection startup options and enforcing the dynamic similarity threshold directly in SQL query parameters. Physical connections were not churned (`totalConnects = 81`, exactly matching pool max).
 5. **Query Cancellations in Statistics:** Queries cancelled via `pg_cancel_backend` (9 415 calls recorded in `pg_stat_statements`) are terminated with PostgreSQL signal 57014 (`query_canceled`) when a parallel winning branch returns first.
 

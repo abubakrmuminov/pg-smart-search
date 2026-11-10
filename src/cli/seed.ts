@@ -102,7 +102,7 @@ async function seed() {
     const countResult = await pool.query('SELECT COUNT(*) FROM documents');
     console.log(`\n✅ Database seeded with ${Number(countResult.rows[0].count).toLocaleString()} rows.`);
     console.log('✅ GIN (FTS) index ready.');
-    console.log('✅ GiST (Trigram) index ready.\n');
+    console.log(`✅ ${indexType} (Trigram) index ready.\n`);
 
     await pool.end();
 }

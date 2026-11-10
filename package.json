@@ -17,6 +17,7 @@
   "scripts": {
     "build": "tsc",
     "prepare": "npm run build",
+    "prepublishOnly": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\" && npm run build",
     "test": "npm run test:unit",
     "test:unit": "jest test/unit",
     "test:integration": "jest test/integration",
@@ -28,7 +29,7 @@
     "bench:real": "node dist/cli/bench-real.js",
     "bench:explain": "ts-node src/cli/bench-explain.ts",
     "bench:scalability": "ts-node src/cli/bench-scalability.ts",
-    "db:seed": "ts-node src/cli/seed.ts",
+    "db:seed": "npm run build && node dist/cli/seed.js",
     "bench:compose": "docker compose -f docker-compose.bench.yml up --build --abort-on-container-exit --attach bench",
     "bench:compose:scalability": "docker compose -f docker-compose.bench.yml up bench-scalability --build --abort-on-container-exit --attach bench-scalability"
   },

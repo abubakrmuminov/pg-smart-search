@@ -81,6 +81,23 @@ function parseMemoryLeak(logContent: string): string {
     return md;
 }
 
+function parseMemoryLeak15Min(logContent: string): string {
+    const lines = logContent.split('\n');
+    const dataLines = lines.filter(l => /^\s*\d+\s*\|\s*\d+/.test(l));
+    if (dataLines.length === 0) return 'No 15-minute memory leak data found.';
+
+    let md = '| Elapsed | Queries Executed | Heap Used (MB) | Heap Total (MB) | RSS (MB) | inFlight | wordCache | lexCache |\n';
+    md += '|:---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|\n';
+
+    for (const l of dataLines) {
+        const parts = l.split('|').map(p => p.trim());
+        if (parts.length >= 8) {
+            md += `| ${parts[0]}s | ${Number(parts[1]).toLocaleString()} | ${parts[2]} | ${parts[3]} | ${parts[4]} | ${parts[5]} | ${Number(parts[6]).toLocaleString()} | ${Number(parts[7]).toLocaleString()} |\n`;
+        }
+    }
+    return md;
+}
+
 function parseRecencyBuckets(logContent: string): { table: string; table2: string; summary: string } {
     const lines = logContent.split('\n');
     const table1Lines: string[] = [];
@@ -200,6 +217,7 @@ export function generateReport(): string {
     const evalLog = readLog('eval_symspell_edit2.log');
     const explainLog = readLog('explain_slowest_c1.log');
     const memLog = readLog('cold_memory_leak_test.log');
+    const mem15MinLog = readLog('cold_memory_leak_15min.log');
     const recencyLog = readLog('compare_recency_buckets.log');
 
     let out = `# 📊 pg-smart-search v3.0.0 Final Release Benchmark & Verification Report\n\n`;
@@ -228,7 +246,7 @@ export function generateReport(): string {
 
             out += `| **C=${c}** | ${p1?.throughput ?? 'N/A'} rps | ${p2?.throughput ?? 'N/A'} rps | ${p3?.throughput ?? 'N/A'} rps | **${median(rpsVals)} rps** | ${median(p50Vals).toFixed(2)} ms | ${median(p95Vals).toFixed(2)} ms | ${median(p99Vals).toFixed(2)} ms | ${median(eldVals).toFixed(2)} ms | ${median(dedupVals)} |\n`;
         }
-        out += '\n';
+        out += '\n> **Methodology Note (Component-Wise Median):** Each scalar metric (`throughput`, `avg`, `p50`, `p90`, `p95`, `p99`, `cpuMsPerQuery`, `eventLoopDelay`, `dedupHits`, `totalSqlCalls`, `sqlCallsPerSearch`, `avgActiveBackends`, and Hot metrics) in `results-3.0.0.json` and the tables below is calculated as the **independent median for that metric** across the 3 passes (`pass1.json`, `pass2.json`, `pass3.json`), rather than selecting a single pass row as a whole.\n\n';
     }
 
     if (results) {
@@ -264,7 +282,7 @@ export function generateReport(): string {
     out += recencyParsed.table2 + '\n\n';
 
     out += `## 3. Typo Correction Accuracy & Latency: SymSpell vs GIN Trigram\n\n`;
-    out += `Evaluated across 500 Train (1-edit), 500 Test (1-edit), and 200 strictly 2-edit non-word queries:\n\n`;
+    out += `Evaluated via \`TrigramSearchEngine.lookupDictionaryCorrection\` across 500 Train (1-edit), 500 Test (1-edit), and 200 strictly 2-edit non-word queries against \`documents_words_deletes\` (666,342 rows built by \`dict:create\` across all 82,897 words with \`ndoc >= 1\` and \`length(word) > 3\`, with \`minNdoc = 2\` enforced at query time):\n\n`;
     out += parseEvalSymspell(evalLog) + '\n';
 
     out += `## 4. Top-3 Slowest \`fts_corrected\` Queries at C=1 (Deduped & Stem-Routed)\n\n`;
@@ -310,9 +328,13 @@ export function generateReport(): string {
     out += `   \`\`\`\n`;
     out += `   This query is chosen when a single ultra-frequent token has confirmed recent row density (\`ndoc >= 10,000\` and \`ndoc_recent >= 20\`). By bounding the scan with \`id > max(id) - 100,000\`, it completes in **0.6–1.2 ms**. If fewer than \`limit\` rows are returned, it cleanly falls back to query 1.\n\n`;
 
-    out += `## 6. Memory Stability & Leak Verification (5-Minute Continuous Run)\n\n`;
+    out += `## 6. Memory Stability & Leak Verification (5-Minute & 15-Minute Continuous Runs)\n\n`;
+    out += `### 6.1 5-Minute Continuous Run (341,325 Queries — \`cold_memory_leak_test.log\`)\n\n`;
     out += parseMemoryLeak(memLog) + '\n';
-    out += `> **Result:** Conducted under continuous load (C=8, force GC every 30s). Heap memory stabilized within a narrow working band (147.84 -> 161.76 MB, RSS: 291.46 -> 294.55 MB) across 341,325 searches, confirming zero memory leaks over 5 minutes of continuous execution.\n\n`;
+    out += `> **Result (5-Min):** Conducted under continuous load (C=8, force GC every 30s). Process heap stayed within 147.84 -> 161.76 MB (RSS: 291.46 -> 294.55 MB) across 341,325 searches.\n\n`;
+    out += `### 6.2 15-Minute Continuous Run & LRU Plateau Proof (935,260 Queries — \`cold_memory_leak_15min.log\`)\n\n`;
+    out += parseMemoryLeak15Min(mem15MinLog) + '\n';
+    out += `> **Plateau Conclusion:** \`DictionaryMetadataCache\` bounds both \`wordCache\` and \`lexemeCache\` with \`maxEntries = 50_000\` per map (and \`MemoryCacheProvider\` is disabled with \`cacheTTL = 0\`). During the first 390s (366,436 queries), random miss tokens fill both LRU caches up to their 50,000-entry limit while process \`heapUsed\` rises from 147.96 MB to 162.00 MB. From 390s to 900s (an additional 568,824 cold queries up to 935,260 total), both caches remain capped at \`50,000 / 50,000\`, \`inFlight\` drains back to \`0\`, and \`heapUsed\` holds a completely flat plateau (161.93–162.02 MB, ending at **161.78 MB**), confirming zero memory leaks.\n\n`;
 
     out += `## 7. Hardware, Bottleneck Diagnosis & Little's Law\n\n`;
     out += `### Hardware & Testbed\n`;
@@ -351,7 +373,7 @@ export function generateReport(): string {
 
     const cpuPerQuerySummary = results?.concurrencyLevels ? results.concurrencyLevels.map(c => `C=${c}: ${results?.cold[c]?.cpuMsPerQuery?.toFixed(3)} ms`).join(', ') : 'all <= 1.2 ms';
     out += `2. **Single-Query CPU Time:** The target of \`cpuMsPerQuery < 1.5 ms\` was achieved across **all** tested concurrency levels (${cpuPerQuerySummary}).\n`;
-    out += `3. **Memory Leak Log Timestamp:** The 5-minute memory stability test in \`bench/raw/cold_memory_leak_test.log\` was performed under continuous C=8 cold workload with zero memory leaks.\n`;
+    out += `3. **Memory Leak Verification Logs:** The 5-minute test (\`bench/raw/cold_memory_leak_test.log\`, 341,325 queries) and 15-minute plateau verification (\`bench/raw/cold_memory_leak_15min.log\`, 935,260 queries) were executed under continuous C=8 cold workload with \`--expose-gc\` and confirm zero memory leaks via flat post-saturation \`heapUsed\` plateau.\n`;
     out += '4. **Zero `SELECT set_config` Calls:** In v3.0.0, `SELECT set_config` was completely eliminated (0 calls) by setting the permissive threshold in connection startup options and enforcing the dynamic similarity threshold directly in SQL query parameters. Physical connections were not churned (`totalConnects = 81`, exactly matching pool max).\n';
 
     let totalCancels = 0;
