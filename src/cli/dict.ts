@@ -1,151 +1,136 @@
 #!/usr/bin/env node
-import { Pool } from 'pg';
 import pc from 'picocolors';
 import { performance } from 'perf_hooks';
 import { SqlSanitizer } from '../core/sql-sanitizer';
+import { CliCommonOptions, createDbPool, printBanner } from './cli-utils';
 
-export interface DictCreateOptions {
-    table: string;
-    column: string;
-    output?: string;
-    language?: string;
-    minLength?: number;
-    minNdoc?: number;
-    host?: string;
-    port?: number;
-    user?: string;
-    password?: string;
-    database?: string;
+export interface DictStats {
+    wordsCount: number;
+    deletesCount: number;
+    lexemesCount: number;
+    topLexemes: Array<{ lexeme: string; ndoc: number; ndoc_recent: number }>;
+    recencyCount: number;
+    recencyPkCount: number;
+    elapsedSeconds: number;
 }
 
-export async function createDictionary(options: DictCreateOptions): Promise<void> {
-    const {
-        table,
-        column,
-        output = `${table}_words`,
-        language = 'simple',
-        minLength = 3,
-        minNdoc = 2,
-    } = options;
+/**
+ * Builds multi-column text expression for ts_stat
+ */
+function buildColumnsExpr(columns: string[]): string {
+    if (columns.length === 1) {
+        return `coalesce(${SqlSanitizer.quoteIdentifier(columns[0])}, '''')`;
+    }
+    const parts = columns.map(c => `coalesce(${SqlSanitizer.quoteIdentifier(c)}, '''')`);
+    return parts.join(` || '' '' || `);
+}
 
-    if (!table || !column) {
-        throw new Error('Both --table and --column options are required.');
+/**
+ * Creates or refreshes the 3 dictionary tables with zero downtime
+ */
+export async function createDictionary(options: CliCommonOptions): Promise<DictStats> {
+    const table = options.table;
+    const columns = options.columns && options.columns.length > 0
+        ? options.columns
+        : (options.column ? [options.column] : []);
+
+    if (!table) {
+        throw new Error('--table option is required for dict:create / dict:refresh.');
+    }
+    if (columns.length === 0) {
+        throw new Error('--columns option is required for dict:create / dict:refresh.');
     }
 
-    const pool = new Pool({
-        host: options.host || process.env.PG_HOST || 'localhost',
-        port: options.port || Number(process.env.PG_PORT) || 5433,
-        user: options.user || process.env.PG_USER || 'bench',
-        password: options.password || process.env.PG_PASSWORD || 'bench',
-        database: options.database || process.env.PG_DATABASE || 'bench',
-    });
+    const outputPrefix = options.output || table;
+    const language = options.language || 'english';
+    const recentWindow = options.recentWindow || 50000;
+    const minLength = options.minLength || 3;
+    const minNdoc = options.minNdoc || 2;
 
+    const ftsLang = SqlSanitizer.validateLanguage(language);
+    const cleanPrefix = outputPrefix.replace(/[^a-zA-Z0-9_]/g, '');
+    const cleanTable = table.replace(/[^a-zA-Z0-9_]/g, '');
+
+    // Table names
+    const wordsTable = `${cleanPrefix}_words`;
+    const wordsTableNew = `${cleanPrefix}_words_new`;
+    const deletesTable = `${cleanPrefix}_words_deletes`;
+    const deletesTableNew = `${cleanPrefix}_words_deletes_new`;
+    const lexemesTable = `${cleanPrefix}_lexemes`;
+    const lexemesTableNew = `${cleanPrefix}_lexemes_new`;
+
+    // Index names
+    const idxWordsTrgm = `idx_${cleanPrefix}_words_trgm`;
+    const idxWordsTrgmNew = `idx_${cleanPrefix}_words_trgm_new`;
+    const idxWordsWord = `idx_${cleanPrefix}_words_word`;
+    const idxWordsWordNew = `idx_${cleanPrefix}_words_word_new`;
+
+    const idxDeletes = `idx_${cleanPrefix}_words_del`;
+    const idxDeletesNew = `idx_${cleanPrefix}_words_del_new`;
+
+    const idxLexemes = `idx_${cleanPrefix}_lex`;
+    const idxLexemesNew = `idx_${cleanPrefix}_lex_new`;
+
+    // Quoted identifiers
+    const qSourceTable = SqlSanitizer.quoteIdentifier(table, 'table');
+    const qWordsTable = SqlSanitizer.quoteIdentifier(wordsTable);
+    const qWordsTableNew = SqlSanitizer.quoteIdentifier(wordsTableNew);
+    const qDeletesTable = SqlSanitizer.quoteIdentifier(deletesTable);
+    const qDeletesTableNew = SqlSanitizer.quoteIdentifier(deletesTableNew);
+    const qLexemesTable = SqlSanitizer.quoteIdentifier(lexemesTable);
+    const qLexemesTableNew = SqlSanitizer.quoteIdentifier(lexemesTableNew);
+
+    const colsExpr = buildColumnsExpr(columns);
+
+    const pool = createDbPool(options);
     const client = await pool.connect();
     const t0 = performance.now();
 
     try {
-        console.log(pc.bold(pc.cyan('\n📚 pg-smart-search: Zero-Downtime Dictionary Creator')));
-        console.log(pc.dim(`   Source: ${table}.${column} | Lang: ${language} | Output: ${output}\n`));
-
-        // Sanitized identifiers
-        const finalName = output.replace(/[^a-zA-Z0-9_]/g, '');
-        const tempName = `${finalName}_new`;
-        const finalIndexName = `idx_${finalName}_trgm`;
-        const tempIndexName = `idx_${tempName}_trgm`;
-
-        const quotedSourceTable = SqlSanitizer.quoteIdentifier(table, 'table');
-        const quotedSourceCol = SqlSanitizer.quoteIdentifier(column, 'column');
-        const quotedFinalTable = SqlSanitizer.quoteIdentifier(finalName, 'output');
-        const quotedTempTable = SqlSanitizer.quoteIdentifier(tempName, 'temp_output');
+        printBanner('Zero-Downtime Dictionary Creator & Recency Indexer');
+        console.log(pc.dim(`   Target: ${table} (${columns.join(', ')}) | Window: ${recentWindow.toLocaleString()} rows | Lang: ${ftsLang}\n`));
 
         // Step 0: Ensure pg_trgm extension exists
         await client.query('CREATE EXTENSION IF NOT EXISTS pg_trgm;');
 
-        // Clean any leftover staging table or indexes from a previous crashed run
-        await client.query(`DROP TABLE IF EXISTS ${quotedTempTable};`);
-        const tempBtreeName = `idx_${tempName}_word`;
-        const finalBtreeName = `idx_${finalName}_word`;
-        await client.query(`DROP INDEX IF EXISTS ${tempIndexName};`);
-        await client.query(`DROP INDEX IF EXISTS ${tempBtreeName};`);
+        // Clean any stale staging tables from interrupted runs
+        await client.query(`DROP TABLE IF EXISTS ${qWordsTableNew} CASCADE;`);
+        await client.query(`DROP TABLE IF EXISTS ${qDeletesTableNew} CASCADE;`);
+        await client.query(`DROP TABLE IF EXISTS ${qLexemesTableNew} CASCADE;`);
 
-        // Step 1: Create staging table via ts_stat with unstemmed 'simple' config
-        // Note: 'simple' is mandatory so the dictionary contains natural words rather than stems
-        const dictConfig = (language && language !== 'simple') ? 'simple' : 'simple';
-        console.log(pc.yellow(`1/5 Creating staging table ${tempName} via ts_stat (config: ${dictConfig})...`));
+        // =================================================================
+        // Step 1: Build staging words table via ts_stat ('simple' unstemmed)
+        // =================================================================
+        console.log(pc.yellow(`1/4 Building staging table ${wordsTableNew} via ts_stat (unstemmed)...`));
         const s1 = performance.now();
         const statQuery = `
-            CREATE TABLE ${quotedTempTable} AS
+            CREATE TABLE ${qWordsTableNew} AS
             SELECT word, ndoc
-            FROM ts_stat('SELECT to_tsvector(' || quote_literal('${dictConfig}') || ', ' || quote_ident('${column}') || ') FROM ' || quote_ident('${table}'));
+            FROM ts_stat('SELECT to_tsvector(''simple'', ' || '${colsExpr}' || ') FROM ' || quote_ident('${cleanTable}'));
         `;
         await client.query(statQuery);
-        console.log(pc.green(`   ✓ Staging table created in ${((performance.now() - s1) / 1000).toFixed(2)}s`));
 
-        // Step 2: Clean tokens: preserve all valid words with ndoc >= 1 (#Turn13)
-        // minNdoc is applied only at query time to fuzzy candidates, so exact-lookup can verify rare words
-        console.log(pc.yellow(`2/5 Filtering tokens (alpha only, length >= ${minLength}, ndoc >= 1)...`));
-        const s2 = performance.now();
+        // Filter valid alphabetic tokens (length >= minLength, ndoc >= 1)
         await client.query(`
-            DELETE FROM ${quotedTempTable}
+            DELETE FROM ${qWordsTableNew}
             WHERE NOT (word ~ '^[[:alpha:]]+$' AND length(word) >= ${Number(minLength)} AND ndoc >= 1);
         `);
-        console.log(pc.green(`   ✓ Cleaned in ${((performance.now() - s2) / 1000).toFixed(2)}s`));
 
-        // Step 3: Create GIN Trigram index and B-Tree index on staging table
-        console.log(pc.yellow(`3/5 Building GIN trigram and B-Tree indexes on ${tempName}...`));
-        const s3 = performance.now();
+        // Build indexes on staging words table
+        await client.query(`CREATE INDEX ${idxWordsTrgmNew} ON ${qWordsTableNew} USING gin (word gin_trgm_ops);`);
+        await client.query(`CREATE UNIQUE INDEX ${idxWordsWordNew} ON ${qWordsTableNew} (word);`);
+        await client.query(`ANALYZE ${qWordsTableNew};`);
+        console.log(pc.green(`   ✓ Staging words table built and indexed in ${((performance.now() - s1) / 1000).toFixed(2)}s`));
+
+        // =================================================================
+        // Step 2: Build staging SymSpell delete-1 variants table
+        // =================================================================
+        console.log(pc.yellow(`2/4 Building staging SymSpell delete variants table ${deletesTableNew}...`));
+        const s2 = performance.now();
         await client.query(`
-            CREATE INDEX ${tempIndexName} ON ${quotedTempTable} USING gin (word gin_trgm_ops);
-        `);
-        await client.query(`
-            CREATE UNIQUE INDEX ${tempBtreeName} ON ${quotedTempTable} (word);
-        `);
-        console.log(pc.green(`   ✓ Indexes built in ${((performance.now() - s3) / 1000).toFixed(2)}s`));
-
-        // Step 4: ANALYZE staging table before swap (#Turn12)
-        console.log(pc.yellow(`4/5 Running ANALYZE on staging table ${tempName} before swap...`));
-        await client.query(`ANALYZE ${quotedTempTable};`);
-
-        // Step 5: Atomic zero-downtime swap with lock_timeout and 3 retries (#Turn12, #Turn13)
-        console.log(pc.yellow(`5/5 Performing atomic zero-downtime table and index swap...`));
-        const s5 = performance.now();
-        const MAX_RETRIES = 3;
-        for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-            try {
-                await client.query(`
-                    BEGIN;
-                    SET LOCAL lock_timeout = '2s';
-                    DROP TABLE IF EXISTS ${quotedFinalTable};
-                    DROP INDEX IF EXISTS ${finalIndexName};
-                    DROP INDEX IF EXISTS ${finalBtreeName};
-                    ALTER TABLE ${quotedTempTable} RENAME TO ${finalName};
-                    ALTER INDEX ${tempIndexName} RENAME TO ${finalIndexName};
-                    ALTER INDEX ${tempBtreeName} RENAME TO ${finalBtreeName};
-                    COMMIT;
-                `);
-                break;
-            } catch (err: any) {
-                await client.query('ROLLBACK;').catch(() => {});
-                if (attempt === MAX_RETRIES) {
-                    throw new Error(`Atomic swap failed after ${MAX_RETRIES} attempts: ${err.message}`);
-                }
-                console.log(pc.yellow(`   ⚠ Lock timeout on swap (attempt ${attempt}/${MAX_RETRIES}). Retrying in 1s...`));
-                await new Promise((r) => setTimeout(r, 1000));
-            }
-        }
-        console.log(pc.green(`   ✓ Atomic swap completed in ${((performance.now() - s5)).toFixed(2)}ms`));
-
-        // Step 6: Create or update SymSpell delete-1 variants table (#Turn17, #Turn18)
-        const deletesTable = `${finalName}_deletes`;
-        const quotedDeletesTable = SqlSanitizer.quoteIdentifier(deletesTable, 'deletesTable');
-        const deletesIndex = `idx_${finalName}_del`;
-        console.log(pc.yellow(`6/7 Precomputing SymSpell delete-1 variants in ${deletesTable}...`));
-        const s6 = performance.now();
-        await client.query(`
-            DROP TABLE IF EXISTS ${quotedDeletesTable};
-            CREATE TABLE ${quotedDeletesTable} AS
+            CREATE TABLE ${qDeletesTableNew} AS
             WITH words AS (
-                SELECT word, ndoc FROM ${quotedFinalTable} WHERE length(word) >= 3
+                SELECT word, ndoc FROM ${qWordsTableNew} WHERE length(word) >= 3
             ),
             deletions AS (
                 SELECT word as delete_variant, word, ndoc FROM words
@@ -162,98 +147,151 @@ export async function createDictionary(options: DictCreateOptions): Promise<void
             FROM deletions
             WHERE length(delete_variant) >= 2;
 
-            CREATE INDEX ${deletesIndex} ON ${quotedDeletesTable} (delete_variant);
-            ANALYZE ${quotedDeletesTable};
+            CREATE INDEX ${idxDeletesNew} ON ${qDeletesTableNew} (delete_variant);
+            ANALYZE ${qDeletesTableNew};
         `);
-        console.log(pc.green(`   ✓ SymSpell table built in ${((performance.now() - s6) / 1000).toFixed(2)}s`));
+        console.log(pc.green(`   ✓ SymSpell variants precomputed and indexed in ${((performance.now() - s2) / 1000).toFixed(2)}s`));
 
-        // Step 7: Create or update stemmed lexemes table for stem routing (#Turn17, #Turn18)
-        const baseTable = table;
-        const lexTable = `${baseTable}_lexemes`;
-        const quotedLexTable = SqlSanitizer.quoteIdentifier(lexTable, 'lexTable');
-        const lexIndex = `idx_${baseTable}_lex`;
-        const ftsLang = SqlSanitizer.validateLanguage(language);
-        console.log(pc.yellow(`7/7 Building stemmed lexemes frequency table ${lexTable} (lang: ${ftsLang})...`));
-        const s7 = performance.now();
+        // =================================================================
+        // Step 3: Build staging stemmed lexemes table with recent stats
+        // =================================================================
+        console.log(pc.yellow(`3/4 Building staging stemmed lexemes table ${lexemesTableNew} (${ftsLang})...`));
+        const s3 = performance.now();
         await client.query(`
-            DROP TABLE IF EXISTS ${quotedLexTable};
-            CREATE TABLE ${quotedLexTable} AS
+            CREATE TABLE ${qLexemesTableNew} AS
             SELECT word as lexeme, ndoc, 0::int as ndoc_recent
-            FROM ts_stat('SELECT to_tsvector(' || quote_literal('${ftsLang}') || ', ' || quote_ident('${column}') || ') FROM ' || quote_ident('${table}'));
+            FROM ts_stat('SELECT to_tsvector(' || quote_literal('${ftsLang}') || ', ' || '${colsExpr}' || ') FROM ' || quote_ident('${cleanTable}'));
 
             WITH recent_stats AS (
                 SELECT word as lexeme, ndoc as ndoc_recent
-                FROM ts_stat('SELECT to_tsvector(' || quote_literal('${ftsLang}') || ', ' || quote_ident('${column}') || ') FROM ' || quote_ident('${table}') || ' WHERE id > (SELECT COALESCE(max(id), 0) - 50000 FROM ' || quote_ident('${table}') || ')')
+                FROM ts_stat('SELECT to_tsvector(' || quote_literal('${ftsLang}') || ', ' || '${colsExpr}' || ') FROM ' || quote_ident('${cleanTable}') || ' WHERE id > (SELECT COALESCE(max(id), 0) - ${Number(recentWindow)} FROM ' || quote_ident('${cleanTable}') || ')')
             )
-            UPDATE ${quotedLexTable} l
+            UPDATE ${qLexemesTableNew} l
             SET ndoc_recent = r.ndoc_recent
             FROM recent_stats r
             WHERE l.lexeme = r.lexeme;
 
-            CREATE UNIQUE INDEX ${lexIndex} ON ${quotedLexTable} (lexeme);
-            ANALYZE ${quotedLexTable};
+            CREATE UNIQUE INDEX ${idxLexemesNew} ON ${qLexemesTableNew} (lexeme);
+            ANALYZE ${qLexemesTableNew};
         `);
-        console.log(pc.green(`   ✓ Lexemes table built in ${((performance.now() - s7) / 1000).toFixed(2)}s`));
+        console.log(pc.green(`   ✓ Stemmed lexemes built with recent window in ${((performance.now() - s3) / 1000).toFixed(2)}s`));
 
-        // Stats
-        const countRes = await client.query(`SELECT COUNT(*) as cnt FROM ${quotedFinalTable};`);
-        const delCountRes = await client.query(`SELECT COUNT(*) as cnt FROM ${quotedDeletesTable};`);
-        const lexCountRes = await client.query(`SELECT COUNT(*) as cnt FROM ${quotedLexTable};`);
-        const sizeRes = await client.query(`
-            SELECT 
-                pg_size_pretty(pg_relation_size('${quotedFinalTable}')) as table_size,
-                pg_size_pretty(pg_total_relation_size('${quotedFinalTable}')) as total_size;
+        // =================================================================
+        // Step 4: Atomic zero-downtime swap of all 3 tables in one transaction
+        // =================================================================
+        console.log(pc.yellow(`4/4 Performing atomic zero-downtime swap of all 3 dictionary tables...`));
+        const s4 = performance.now();
+        const MAX_RETRIES = 3;
+
+        for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+            try {
+                await client.query(`
+                    BEGIN;
+                    SET LOCAL lock_timeout = '2s';
+
+                    -- 1. Words table swap
+                    DROP TABLE IF EXISTS ${qWordsTable} CASCADE;
+                    ALTER TABLE ${qWordsTableNew} RENAME TO ${wordsTable};
+                    ALTER INDEX ${idxWordsTrgmNew} RENAME TO ${idxWordsTrgm};
+                    ALTER INDEX ${idxWordsWordNew} RENAME TO ${idxWordsWord};
+
+                    -- 2. Deletes table swap
+                    DROP TABLE IF EXISTS ${qDeletesTable} CASCADE;
+                    ALTER TABLE ${qDeletesTableNew} RENAME TO ${deletesTable};
+                    ALTER INDEX ${idxDeletesNew} RENAME TO ${idxDeletes};
+
+                    -- 3. Lexemes table swap
+                    DROP TABLE IF EXISTS ${qLexemesTable} CASCADE;
+                    ALTER TABLE ${qLexemesTableNew} RENAME TO ${lexemesTable};
+                    ALTER INDEX ${idxLexemesNew} RENAME TO ${idxLexemes};
+
+                    COMMIT;
+                `);
+                break;
+            } catch (swapErr: any) {
+                await client.query('ROLLBACK;').catch(() => {});
+                if (attempt === MAX_RETRIES) {
+                    throw new Error(`Atomic swap failed after ${MAX_RETRIES} attempts: ${swapErr.message}`);
+                }
+                console.log(pc.yellow(`   ⚠ Lock timeout on swap (attempt ${attempt}/${MAX_RETRIES}). Retrying in 1s...`));
+                await new Promise(r => setTimeout(r, 1000));
+            }
+        }
+        console.log(pc.green(`   ✓ Atomic swap completed in ${(performance.now() - s4).toFixed(2)}ms`));
+
+        // =================================================================
+        // Gather Statistics
+        // =================================================================
+        const wordsRes = await client.query<{ cnt: string }>(`SELECT count(*) as cnt FROM ${qWordsTable};`);
+        const delRes = await client.query<{ cnt: string }>(`SELECT count(*) as cnt FROM ${qDeletesTable};`);
+        const lexRes = await client.query<{ cnt: string }>(`SELECT count(*) as cnt FROM ${qLexemesTable};`);
+
+        const topLexRes = await client.query<{ lexeme: string; ndoc: string; ndoc_recent: string }>(`
+            SELECT lexeme, ndoc, ndoc_recent 
+            FROM ${qLexemesTable} 
+            ORDER BY ndoc DESC 
+            LIMIT 5;
         `);
 
-        const totalElapsed = ((performance.now() - t0) / 1000).toFixed(2);
-        console.log(pc.bold(pc.green(`\n🎉 Dictionary created successfully in ${totalElapsed}s!`)));
-        console.log(`   Table:      ${finalName}`);
-        console.log(`   Words:      ${Number(countRes.rows[0].cnt).toLocaleString()}`);
-        console.log(`   Deletes:    ${Number(delCountRes.rows[0].cnt).toLocaleString()} (${deletesTable})`);
-        console.log(`   Lexemes:    ${Number(lexCountRes.rows[0].cnt).toLocaleString()} (${lexTable})`);
-        console.log(`   Table Size: ${sizeRes.rows[0].table_size}`);
-        console.log(`   Total Size: ${sizeRes.rows[0].total_size}`);
+        const recencyRes = await client.query<{ cnt: string }>(`
+            SELECT count(*) as cnt FROM ${qLexemesTable} WHERE ndoc > 3000;
+        `);
+
+        const recencyPkRes = await client.query<{ cnt: string }>(`
+            SELECT count(*) as cnt FROM ${qLexemesTable} WHERE ndoc >= 10000 AND ndoc_recent >= 20;
+        `);
+
+        const totalElapsed = (performance.now() - t0) / 1000;
+        const stats: DictStats = {
+            wordsCount: parseInt(wordsRes.rows[0]?.cnt || '0', 10),
+            deletesCount: parseInt(delRes.rows[0]?.cnt || '0', 10),
+            lexemesCount: parseInt(lexRes.rows[0]?.cnt || '0', 10),
+            topLexemes: topLexRes.rows.map(r => ({
+                lexeme: r.lexeme,
+                ndoc: parseInt(r.ndoc, 10),
+                ndoc_recent: parseInt(r.ndoc_recent, 10),
+            })),
+            recencyCount: parseInt(recencyRes.rows[0]?.cnt || '0', 10),
+            recencyPkCount: parseInt(recencyPkRes.rows[0]?.cnt || '0', 10),
+            elapsedSeconds: parseFloat(totalElapsed.toFixed(2)),
+        };
+
+        // Display summary
+        console.log(pc.bold(pc.green(`\n🎉 All 3 dictionary tables built successfully in ${stats.elapsedSeconds}s!\n`)));
+        console.log(`  Table \`${wordsTable}\`:           ${pc.bold(stats.wordsCount.toLocaleString())} natural words`);
+        console.log(`  Table \`${deletesTable}\`:   ${pc.bold(stats.deletesCount.toLocaleString())} SymSpell delete-1 variants`);
+        console.log(`  Table \`${lexemesTable}\`:         ${pc.bold(stats.lexemesCount.toLocaleString())} stemmed lexemes`);
+
+        console.log(pc.cyan('\n📊 Top-5 Most Frequent Lexemes:'));
+        console.log('  | Lexeme | ndoc (Total) | ndoc_recent (Window) | Eligible Bucket |');
+        console.log('  |:---|:---:|:---:|:---|');
+        for (const row of stats.topLexemes) {
+            let bucket = pc.dim('standard');
+            if (row.ndoc >= 10000 && row.ndoc_recent >= 20) {
+                bucket = pc.green('recency_pk (0.6ms B-Tree)');
+            } else if (row.ndoc > 3000) {
+                bucket = pc.yellow('recency ((id+0) GIN)');
+            }
+            console.log(`  | \`${row.lexeme}\` | ${row.ndoc.toLocaleString()} | ${row.ndoc_recent.toLocaleString()} | ${bucket} |`);
+        }
+
+        console.log(pc.cyan('\n⚡ Routing Classification Summary:'));
+        console.log(`  - Stem-routed lexemes (ndoc > 3000):          ${pc.bold(stats.recencyCount.toLocaleString())}`);
+        console.log(`  - Ultra-frequent PK-eligible (ndoc >= 10k, recent >= 20): ${pc.bold(stats.recencyPkCount.toLocaleString())}`);
+        console.log(pc.dim(`\nAll search queries on "${table}" will now leverage SymSpell typo corrections and stem routing.\n`));
+
+        return stats;
 
     } finally {
         client.release();
-        await pool.end();
+        await pool.end().catch(() => {});
     }
-}
-
-// CLI argument parsing
-function parseArgs(): DictCreateOptions | null {
-    const args = process.argv.slice(2);
-    const options: Partial<DictCreateOptions> = {};
-
-    for (let i = 0; i < args.length; i++) {
-        const arg = args[i];
-        if (arg === '--table' && args[i + 1]) options.table = args[++i];
-        else if (arg === '--column' && args[i + 1]) options.column = args[++i];
-        else if (arg === '--output' && args[i + 1]) options.output = args[++i];
-        else if (arg === '--language' && args[i + 1]) options.language = args[++i];
-        else if (arg === '--min-length' && args[i + 1]) options.minLength = parseInt(args[++i], 10);
-        else if (arg === '--min-ndoc' && args[i + 1]) options.minNdoc = parseInt(args[++i], 10);
-        else if (arg === '--host' && args[i + 1]) options.host = args[++i];
-        else if (arg === '--port' && args[i + 1]) options.port = parseInt(args[++i], 10);
-        else if (arg === '--user' && args[i + 1]) options.user = args[++i];
-        else if (arg === '--password' && args[i + 1]) options.password = args[++i];
-        else if (arg === '--database' && args[i + 1]) options.database = args[++i];
-    }
-
-    if (!options.table || !options.column) {
-        return null;
-    }
-    return options as DictCreateOptions;
 }
 
 if (require.main === module) {
-    const opts = parseArgs();
-    if (!opts) {
-        console.log(pc.red('Error: Missing required arguments.'));
-        console.log('Usage: pg-smart-search dict:create --table <tbl> --column <col> [--output <dict_tbl>] [--language <simple|english|russian>] [--min-ndoc <2>]');
-        process.exit(1);
-    }
-    createDictionary(opts).catch((err) => {
+    const { parseArgs } = require('./cli-utils');
+    const { options } = parseArgs(process.argv.slice(2));
+    createDictionary(options).catch(err => {
         console.error(pc.red(`\n❌ Dictionary creation failed: ${err.message}`));
         process.exit(1);
     });

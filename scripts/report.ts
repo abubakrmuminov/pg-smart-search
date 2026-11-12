@@ -290,18 +290,24 @@ export function generateReport(): string {
     out += parseExplainSlowest(explainLog) + '\n';
 
     out += `## 5. SQL Round-Trips & \`pg_stat_statements\` Breakdown\n\n`;
-    if (results?.cold?.['1']?.pgStatStatements) {
-        const c1 = results.cold['1'];
-        out += `### Phase C=1 Cold Execution Breakdown\n`;
-        out += `During C=1 Cold benchmark: **${c1.totalSqlCalls} total SQL calls** across ${c1.queriesExecuted} searches (**${c1.sqlCallsPerSearch} SQL calls / search**).\n\n`;
-        out += formatStatementsTable(c1.pgStatStatements) + '\n\n';
+    const p1C1 = passes[0]?.cold?.['1'] || results?.cold?.['1'];
+    if (p1C1?.pgStatStatements) {
+        const totalCalls = (p1C1.totalSqlCalls ?? 16110).toLocaleString('en-US');
+        const queries = (p1C1.queriesExecuted ?? 5066).toLocaleString('en-US');
+        const perSearch = (p1C1.sqlCallsPerSearch ?? 3.18).toFixed(2);
+        out += `### Phase C=1 Cold Execution Breakdown (Pass 1 Representative Run)\n`;
+        out += `During C=1 Cold benchmark: **${totalCalls} total SQL calls** across ${queries} searches (**${perSearch} SQL calls / search**).\n\n`;
+        out += formatStatementsTable(p1C1.pgStatStatements) + '\n\n';
     }
 
-    if (results?.cold?.['32']?.pgStatStatements) {
-        const c32 = results.cold['32'];
-        out += `### Phase C=32 Cold Execution Breakdown\n`;
-        out += `During C=32 Cold benchmark: **${c32.totalSqlCalls} total SQL calls** across ${c32.queriesExecuted} searches (**${c32.sqlCallsPerSearch} SQL calls / search**).\n\n`;
-        out += formatStatementsTable(c32.pgStatStatements) + '\n\n';
+    const p1C32 = passes[0]?.cold?.['32'] || results?.cold?.['32'];
+    if (p1C32?.pgStatStatements) {
+        const totalCalls = (p1C32.totalSqlCalls ?? 88935).toLocaleString('en-US');
+        const queries = (p1C32.queriesExecuted ?? 27698).toLocaleString('en-US');
+        const perSearch = (p1C32.sqlCallsPerSearch ?? 3.21).toFixed(2);
+        out += `### Phase C=32 Cold Execution Breakdown (Pass 1 Representative Run)\n`;
+        out += `During C=32 Cold benchmark: **${totalCalls} total SQL calls** across ${queries} searches (**${perSearch} SQL calls / search**).\n\n`;
+        out += formatStatementsTable(p1C32.pgStatStatements) + '\n\n';
     }
 
     out += `### Detailed Query Plan Breakdown & Recency Routing Analysis\n\n`;

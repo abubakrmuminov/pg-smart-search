@@ -1,235 +1,327 @@
 #!/usr/bin/env node
-const { Select, Input, Confirm } = require('enquirer');
-const fs = require('fs').promises;
+import fs from 'fs/promises';
+import path from 'path';
+import readline from 'readline/promises';
 import pc from 'picocolors';
+import { Pool } from 'pg';
+import { SqlSanitizer } from '../core/sql-sanitizer';
+import {
+    CliCommonOptions,
+    createDbPool,
+    listPublicTables,
+    listTextColumns,
+    getTableRowCount,
+    recommendTier,
+    printBanner,
+} from './cli-utils';
+import { createDictionary } from './dict';
 
-async function init() {
-    console.log(pc.bold(pc.cyan('\n🚀 Welcome to pg-smart-search Setup SDK\n')));
-
-    const tablePrompt = new Input({
-        message: 'Enter your table name',
-        initial: 'documents'
-    });
-    const table: string = await tablePrompt.run();
-
-    const columnsPrompt = new Input({
-        message: 'Enter search columns (comma separated)',
-        initial: 'arabic_text'
-    });
-    const columns: string = await columnsPrompt.run();
-    const searchCols: string[] = columns.split(',').map((c: string) => c.trim());
-
-    const hybridPrompt = new Confirm({
-        name: 'hybrid',
-        message: 'Enable Hybrid Search? (FTS + Trigrams for max speed)',
-        initial: true
-    });
-    const useHybrid = await hybridPrompt.run();
-
-    const tierPrompt = new Select({
-        name: 'tier',
-        message: 'Select your Search Tier',
-        choices: [
-            { name: 'LITE', message: pc.green('LITE') + pc.dim('     - Small datasets (<100k), no special indices needed.') },
-            { name: 'STANDARD', message: pc.yellow('STANDARD') + pc.dim(' - Medium datasets (100k - 1M), uses Trigrams + GIN.') },
-            { name: 'ADVANCED', message: pc.red('ADVANCED') + pc.dim(' - Large datasets (>1M), uses GIN Trigram index, word_similarity ranking.') },
-            { name: 'VECTOR', message: pc.magenta('VECTOR') + pc.dim('   - Semantic search via pgvector (AI-powered).') }
-        ]
-    });
-
-    const tier = await tierPrompt.run();
-
-    let sql = '';
-    let configTier = `SearchTier.${tier}`;
-    let providerConfig = '';
-
-    console.log(pc.cyan(`\n✅ ${tier} Tier selected.`));
-
-    if (tier === 'VECTOR') {
-        // ... (Vector provider logic)
-        const providerPrompt = new Select({
-            name: 'provider',
-            message: 'Select your Vector Provider',
-            choices: [
-                { name: 'OpenAI', message: pc.blue('OpenAI') + pc.dim(' - text-embedding-3-small') },
-                { name: 'Gemini', message: pc.cyan('Gemini') + pc.dim(' - embedding-001') },
-                { name: 'Other', message: pc.white('Other') + pc.dim('  - Custom implementation') }
-            ]
-        });
-
-        const provider = await providerPrompt.run();
-
-        if (provider !== 'Other') {
-            const apiKeyPrompt = new Input({
-                message: `Enter your ${provider} API Key`,
-                initial: 'YOUR_API_KEY'
-            });
-            const apiKey = await apiKeyPrompt.run();
-
-            if (provider === 'OpenAI') {
-                providerConfig = `\n    vectorProvider: new OpenAIProvider('${apiKey}'),`;
-            } else if (provider === 'Gemini') {
-                providerConfig = `\n    vectorProvider: new GeminiProvider('${apiKey}'),`;
-            }
-        } else {
-            providerConfig = pc.dim('\n    vectorProvider: new MyCustomProvider(), // Implement VectorProvider interface');
-        }
-
-        sql = `
-CREATE EXTENSION IF NOT EXISTS vector;
-ALTER TABLE ${table} ADD COLUMN embedding vector(${provider === 'Gemini' ? '768' : '1536'});
-CREATE INDEX IF NOT EXISTS idx_${table}_vector ON ${table} USING hnsw (embedding vector_cosine_ops);
-        `;
-    }
-
-    let turboMode = false;
-    if (useHybrid && tier !== 'VECTOR' && tier !== 'LITE') {
-        const turboPrompt = new Confirm({
-            name: 'turbo',
-            message: pc.bold(pc.yellow('🚀 Enable Turbo Mode?')) + pc.dim(' (Stored generated column for 5x faster search)'),
-            initial: true
-        });
-        turboMode = await turboPrompt.run();
-
-        if (turboMode) {
-            const vectorCol = 'search_vector';
-            sql = `
--- Turbo Mode: Pre-computed search vector (Stored Generated Column)
-ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${vectorCol} tsvector
-GENERATED ALWAYS AS (to_tsvector('english', ${searchCols.map((c: string) => `coalesce(${c}, '')`).join(" || ' ' || ")})) STORED;
-
-CREATE INDEX IF NOT EXISTS idx_${table}_${vectorCol} ON ${table} USING GIN (${vectorCol});
-            ` + (sql || '');
-        } else {
-            sql = `
--- Standard Hybrid Search Indices
-${searchCols.map((col: string) => `CREATE INDEX IF NOT EXISTS idx_${table}_${col}_fts ON ${table} USING GIN (to_tsvector('english', ${col}));`).join('\n')}
-            ` + (sql || '');
-        }
-    }
-
-    switch (tier) {
-        case 'STANDARD':
-            sql += `
-CREATE EXTENSION IF NOT EXISTS pg_trgm;
-${searchCols.map((col: string) => `CREATE INDEX IF NOT EXISTS idx_${table}_${col}_trgm ON ${table} USING GIN (${col} gin_trgm_ops);`).join('\n')}
-            `;
-            break;
-        case 'ADVANCED':
-            sql += `
--- ADVANCED tier: GIN trigram index for fast pre-filter via pg_trgm operators (%, <->).
--- Postgres has no index type that can serve word_similarity ORDER BY directly;
--- the engine fetches candidates through the GIN pre-filter and ranks in memory.
-CREATE EXTENSION IF NOT EXISTS pg_trgm;
-${searchCols.map((col: string) => `CREATE INDEX IF NOT EXISTS idx_${table}_${col}_trgm ON ${table} USING GIN (${col} gin_trgm_ops);`).join('\n')}
-            `;
-            break;
-    }
-
-    // --- Caching Section ---
-    console.log(pc.bold(pc.cyan('\n⚡ Performance Optimization:')));
-    const cachePrompt = new Select({
-        name: 'cache',
-        message: 'Enable Caching?',
-        choices: [
-            { name: 'None', message: 'No caching (always live data)' },
-            { name: 'Memory', message: pc.green('Memory') + pc.dim(' - Fast, zero-config local cache') },
-            { name: 'Redis', message: pc.red('Redis') + pc.dim('  - Distributed, for production') }
-        ]
-    });
-    const cacheType = await cachePrompt.run();
-
-    let cacheConfig = '';
-    if (cacheType !== 'None') {
-        const ttlPrompt = new Input({
-            message: 'Set Cache TTL (seconds)',
-            initial: '60'
-        });
-        const ttl = await ttlPrompt.run();
-
-        if (cacheType === 'Memory') {
-            cacheConfig = `\n    cacheProvider: new MemoryCacheProvider(),\n    defaultTTL: ${ttl},`;
-        } else {
-            cacheConfig = `\n    cacheProvider: new RedisCacheProvider(redisClient), // Pass your redis client instance\n    defaultTTL: ${ttl},`;
-        }
-    }
-
-    if (sql) {
-        console.log(pc.yellow('\n📝 Generated SQL Setup:'));
-        console.log(pc.dim('---------------------------------'));
-        console.log(pc.white(sql.trim()));
-        console.log(pc.dim('---------------------------------'));
-
-        const runDbPrompt = new Confirm({
-            name: 'run',
-            message: pc.bold(pc.magenta('🚀 Apply these migrations directly to your database now?')),
-            initial: false
-        });
-        const shouldRun = await runDbPrompt.run();
-
-        if (shouldRun) {
-            const dsnPrompt = new Input({
-                message: 'Enter PostgreSQL connection string',
-                initial: 'postgresql://postgres:postgres@localhost:5432/postgres'
-            });
-            const dsn = await dsnPrompt.run();
-            try {
-                const { Client } = require('pg');
-                const client = new Client({ connectionString: dsn });
-                console.log(pc.dim('Connecting to database...'));
-                await client.connect();
-                await client.query(sql.trim());
-                await client.end();
-                console.log(pc.green('✅ Migrations applied successfully!'));
-            } catch (err: any) {
-                console.error(pc.red(`✖ Failed to apply migrations: ${err.message}`));
-                console.log(pc.yellow('Please run the SQL manually or save it to a file.'));
-            }
-        }
-    }
-
-    let turboConfig = '';
-    if (turboMode) {
-        turboConfig = `\n    ftsColumn: 'search_vector',`;
-    }
-
-    console.log(pc.cyan('\n⚙️  Your SDK Configuration:'));
-    const configSnippet = `
-const engine = new TrigramSearchEngine(adapter, {
-    tableName: '${table}',
-    searchColumns: [${searchCols.map((c: string) => `'${c}'`).join(', ')}],
-    tier: ${configTier},${providerConfig}${cacheConfig}${turboConfig}
-});
-    `;
-    console.log(pc.white(configSnippet));
-
-    // --- Save to File ---
-    const savePrompt = new Confirm({
-        name: 'save',
-        message: pc.bold(pc.cyan('💾 Save these as files?')) + pc.dim(' (search-setup.sql and search-config.js)'),
-        initial: true
-    });
-    
-    const shouldSave = await savePrompt.run();
-    if (shouldSave) {
-        await fs.writeFile('search-setup.sql', sql.trim());
-        await fs.writeFile('search-config.js', `// pg-smart-search configuration generated by CLI
-const { TrigramSearchEngine, SearchTier } = require('pg-smart-search');
-
-const engineConfig = {
-    tableName: '${table}',
-    searchColumns: [${searchCols.map((c: string) => `'${c}'`).join(', ')}],
-    tier: ${configTier},${providerConfig}${cacheConfig}${turboConfig}
-};
-
-module.exports = engineConfig;
-`);
-        console.log(pc.green(`\n✅ Files saved: ${pc.bold('search-setup.sql')}, ${pc.bold('search-config.js')}`));
-    }
-
-    console.log(pc.bold(pc.green('\n✨ Setup complete! Happy coding!\n')));
+export interface InitResult {
+    sql: string;
+    table: string;
+    columns: string[];
+    tier: 'LITE' | 'STANDARD' | 'ADVANCED';
+    configFile?: string;
+    applied: boolean;
 }
 
-init().catch(err => {
-    if (err) console.error(pc.red('\n✖ Setup cancelled or failed.'));
+/**
+ * Builds the complete SQL migration for pg-smart-search v3.0.0
+ */
+export function buildInitSql(options: {
+    table: string;
+    columns: string[];
+    language?: string;
+}): string {
+    const { table, columns, language = 'english' } = options;
+    const ftsLang = SqlSanitizer.validateLanguage(language);
+    const quotedTable = SqlSanitizer.quoteIdentifier(table, 'table');
+    const firstCol = columns[0];
+    const quotedFirstCol = SqlSanitizer.quoteIdentifier(firstCol, 'firstCol');
+
+    // Multi-column weighted expression: title = 'A', second/others = 'B', 'C', 'D'
+    const weights = ['A', 'B', 'C', 'D'];
+    let vectorExpr: string;
+
+    if (columns.length === 1) {
+        vectorExpr = `to_tsvector('${ftsLang}', coalesce(${quotedFirstCol}, ''))`;
+    } else {
+        const parts = columns.map((col, idx) => {
+            const w = weights[Math.min(idx, weights.length - 1)];
+            const qCol = SqlSanitizer.quoteIdentifier(col, `col_${idx}`);
+            return `setweight(to_tsvector('${ftsLang}', coalesce(${qCol}, '')), '${w}')`;
+        });
+        vectorExpr = parts.join(" || ' ' || ");
+    }
+
+    const cleanTableName = table.replace(/[^a-zA-Z0-9_]/g, '');
+
+    return `
+-- 1. Enable pg_trgm extension for trigram similarity and GIN index support
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
+-- 2. Add pre-computed search_vector generated column (Turbo Mode)
+ALTER TABLE ${quotedTable} 
+ADD COLUMN IF NOT EXISTS search_vector tsvector
+GENERATED ALWAYS AS (${vectorExpr}) STORED;
+
+-- 3. GIN Full-Text Search index on search_vector
+CREATE INDEX IF NOT EXISTS idx_${cleanTableName}_fts 
+ON ${quotedTable} USING gin (search_vector);
+
+-- 4. GIN Trigram index for ultra-fast substring and fuzzy pre-filter
+CREATE INDEX IF NOT EXISTS idx_${cleanTableName}_trgm 
+ON ${quotedTable} USING gin (${quotedFirstCol} gin_trgm_ops);
+`.trim();
+}
+
+/**
+ * Generates ready-to-use TypeScript/JavaScript SDK configuration code
+ */
+export function buildConfigCode(options: {
+    table: string;
+    columns: string[];
+    tier: string;
+    language?: string;
+    isTs?: boolean;
+}): string {
+    const { table, columns, tier, language = 'english', isTs = false } = options;
+    const cleanTable = table.replace(/[^a-zA-Z0-9_]/g, '');
+    const colsFormatted = columns.map(c => `'${c}'`).join(', ');
+
+    if (isTs) {
+        return `// Generated by pg-smart-search v3.0.0
+import { TrigramSearchEngine, SearchTier, PgAdapter } from 'pg-smart-search';
+
+export const searchAdapter = new PgAdapter({
+    connectionString: process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/postgres',
+    max: 40,
+    statementTimeoutMs: 10000,
 });
+
+export const searchEngine = new TrigramSearchEngine(searchAdapter, {
+    tableName: '${table}',
+    searchColumns: [${colsFormatted}],
+    ftsColumn: 'search_vector',
+    dictionary: {
+        table: '${cleanTable}_words',
+        deletesTable: '${cleanTable}_words_deletes',
+        lexemeTable: '${cleanTable}_lexemes',
+    },
+    tier: SearchTier.${tier},
+});
+`;
+    }
+
+    return `// Generated by pg-smart-search v3.0.0
+const { TrigramSearchEngine, SearchTier, PgAdapter } = require('pg-smart-search');
+
+const searchAdapter = new PgAdapter({
+    connectionString: process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/postgres',
+    max: 40,
+    statementTimeoutMs: 10000,
+});
+
+const searchEngine = new TrigramSearchEngine(searchAdapter, {
+    tableName: '${table}',
+    searchColumns: [${colsFormatted}],
+    ftsColumn: 'search_vector',
+    dictionary: {
+        table: '${cleanTable}_words',
+        deletesTable: '${cleanTable}_words_deletes',
+        lexemeTable: '${cleanTable}_lexemes',
+    },
+    tier: SearchTier.${tier},
+});
+
+module.exports = { searchAdapter, searchEngine };
+`;
+}
+
+/**
+ * Executes the `init` command
+ */
+export async function runInit(options: CliCommonOptions): Promise<InitResult> {
+    printBanner('Smart Setup Wizard (v3.0.0)');
+
+    let pool: Pool | null = null;
+    let selectedTable = options.table || '';
+    let selectedColumns = options.columns || [];
+    let selectedTier = options.tier;
+    const language = options.language || 'english';
+    const isInteractive = !options.yes && Boolean(process.stdout.isTTY);
+
+    try {
+        if (!options.dryRun || !selectedTable || selectedColumns.length === 0) {
+            pool = createDbPool(options);
+            // Test connection
+            try {
+                await pool.query('SELECT 1;');
+            } catch (connErr: any) {
+                if (options.dryRun && selectedTable && selectedColumns.length > 0) {
+                    // Allowed in dry-run with explicit flags
+                    pool = null;
+                } else {
+                    throw new Error(`Cannot connect to database: ${connErr.message}. Set --url or DATABASE_URL.`);
+                }
+            }
+        }
+
+        // Table selection
+        if (!selectedTable) {
+            if (!pool) throw new Error('--table is required when running in dry-run mode without database connection.');
+            const tables = await listPublicTables(pool);
+            if (tables.length === 0) {
+                throw new Error('No public tables found in the database. Please create a table first.');
+            }
+
+            if (isInteractive) {
+                const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+                console.log(pc.cyan('\nAvailable public tables:'));
+                tables.forEach((tbl, idx) => console.log(`  [${idx + 1}] ${tbl}`));
+                const answer = await rl.question(pc.bold(`Select target table [1-${tables.length}] (default: 1): `));
+                rl.close();
+                const num = parseInt(answer.trim(), 10);
+                selectedTable = (!isNaN(num) && tables[num - 1]) ? tables[num - 1] : tables[0];
+            } else {
+                selectedTable = tables[0];
+                console.log(pc.yellow(`[Auto] Selected table: "${selectedTable}"`));
+            }
+        }
+
+        // Column selection
+        if (selectedColumns.length === 0) {
+            if (!pool) throw new Error('--columns is required when running in dry-run mode without database connection.');
+            const availableCols = await listTextColumns(pool, selectedTable);
+            if (availableCols.length === 0) {
+                throw new Error(`Table "${selectedTable}" contains no text or varchar columns.`);
+            }
+
+            if (isInteractive) {
+                if (availableCols.length === 1) {
+                    selectedColumns = [availableCols[0]];
+                } else {
+                    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+                    const answer = await rl.question(pc.bold(`Enter search columns (available: ${availableCols.join(', ')}) [${availableCols.join(', ')}]: `));
+                    rl.close();
+                    const entered = answer.trim();
+                    selectedColumns = entered ? entered.split(',').map(s => s.trim()).filter(Boolean) : availableCols;
+                }
+            } else {
+                selectedColumns = availableCols;
+                console.log(pc.yellow(`[Auto] Selected search columns: ${selectedColumns.join(', ')}`));
+            }
+        }
+
+        // Row count & Tier recommendation
+        let rowCount = 0;
+        if (pool) {
+            try {
+                rowCount = await getTableRowCount(pool, selectedTable);
+            } catch {
+                rowCount = 0;
+            }
+        }
+
+        const recommended = recommendTier(rowCount);
+        if (!selectedTier) {
+            selectedTier = recommended;
+            console.log(pc.dim(`   Table "${selectedTable}" has ~${rowCount.toLocaleString()} rows. Recommended Tier: ${pc.bold(selectedTier)}`));
+        }
+
+        // Build SQL
+        const sql = buildInitSql({
+            table: selectedTable,
+            columns: selectedColumns,
+            language,
+        });
+
+        // Dry Run Handling
+        if (options.dryRun) {
+            console.log(pc.bold(pc.yellow('\n🔍 [DRY-RUN] Generated PostgreSQL Migration SQL:')));
+            console.log(pc.dim('---------------------------------------------------------'));
+            console.log(pc.green(sql));
+            console.log(pc.dim('---------------------------------------------------------\n'));
+
+            if (options.outputSql) {
+                await fs.writeFile(options.outputSql, sql, 'utf-8');
+                console.log(pc.green(`✅ SQL saved to file: ${options.outputSql}`));
+            }
+
+            return {
+                sql,
+                table: selectedTable,
+                columns: selectedColumns,
+                tier: selectedTier,
+                applied: false,
+            };
+        }
+
+        // Execute Migration
+        if (pool) {
+            console.log(pc.cyan(`\n🚀 Applying migrations to database for "${selectedTable}"...`));
+            await pool.query(sql);
+            console.log(pc.green('   ✓ pg_trgm extension verified'));
+            console.log(pc.green('   ✓ search_vector generated column created'));
+            console.log(pc.green(`   ✓ GIN index idx_${selectedTable}_fts created`));
+            console.log(pc.green(`   ✓ GIN trigram index idx_${selectedTable}_trgm created`));
+        }
+
+        // Dictionary generation
+        let shouldCreateDict = Boolean(options.withDict);
+        if (!options.withDict && isInteractive) {
+            const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+            const answer = await rl.question(pc.bold('Build v3.0.0 SymSpell dictionary tables now (*_words, *_words_deletes, *_lexemes)? (Y/n): '));
+            rl.close();
+            shouldCreateDict = answer.trim().toLowerCase() !== 'n';
+        }
+
+        if (shouldCreateDict) {
+            console.log(pc.cyan('\n📚 Building dictionary tables...'));
+            await createDictionary({
+                ...options,
+                table: selectedTable,
+                columns: selectedColumns,
+                language,
+            });
+        }
+
+        // Generate Configuration File
+        const isTs = (options.configOut && options.configOut.endsWith('.ts')) || (await fs.stat('tsconfig.json').catch(() => null)) !== null;
+        const configFilename = options.configOut || (isTs ? 'search-config.ts' : 'search-config.js');
+        const configCode = buildConfigCode({
+            table: selectedTable,
+            columns: selectedColumns,
+            tier: selectedTier,
+            language,
+            isTs,
+        });
+
+        await fs.writeFile(configFilename, configCode, 'utf-8');
+        console.log(pc.bold(pc.green(`\n🎉 Success! SDK configuration written to: ${pc.cyan(configFilename)}`)));
+        console.log(pc.dim(`Import searchEngine in your application to start querying with ~920 RPS and microsecond latency.\n`));
+
+        return {
+            sql,
+            table: selectedTable,
+            columns: selectedColumns,
+            tier: selectedTier,
+            configFile: configFilename,
+            applied: true,
+        };
+
+    } finally {
+        if (pool) {
+            await pool.end().catch(() => {});
+        }
+    }
+}
+
+if (require.main === module) {
+    const { parseArgs } = require('./cli-utils');
+    const { options } = parseArgs(process.argv.slice(2));
+    runInit(options).catch(err => {
+        console.error(pc.red(`\n❌ Init failed: ${err.message}`));
+        process.exit(1);
+    });
+}

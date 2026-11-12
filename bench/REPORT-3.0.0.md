@@ -115,8 +115,8 @@ Verified execution times and EXPLAIN plans from `bench/raw/explain_slowest_c1.lo
 
 ## 5. SQL Round-Trips & `pg_stat_statements` Breakdown
 
-### Phase C=1 Cold Execution Breakdown
-During C=1 Cold benchmark: **15982 total SQL calls** across 5066 searches (**3.12 SQL calls / search**).
+### Phase C=1 Cold Execution Breakdown (Pass 1 Representative Run)
+During C=1 Cold benchmark: **16,110 total SQL calls** across 5,066 searches (**3.18 SQL calls / search**).
 
 | Query Pattern | Calls | Total (ms) | Mean (ms) | Rows |
 |:---|:---:|:---:|:---:|:---:|
@@ -130,8 +130,8 @@ During C=1 Cold benchmark: **15982 total SQL calls** across 5066 searches (**3.1
 | `SELECT q.tok, q.lex, COALESCE(l.ndoc, $3)::int as ndoc, COALESCE(l.ndoc_rec` | 8 | 1.36 | 0.17 | 8 |
 
 
-### Phase C=32 Cold Execution Breakdown
-During C=32 Cold benchmark: **88935 total SQL calls** across 27698 searches (**3.16 SQL calls / search**).
+### Phase C=32 Cold Execution Breakdown (Pass 1 Representative Run)
+During C=32 Cold benchmark: **88,935 total SQL calls** across 27,698 searches (**3.21 SQL calls / search**).
 
 | Query Pattern | Calls | Total (ms) | Mean (ms) | Rows |
 |:---|:---:|:---:|:---:|:---:|

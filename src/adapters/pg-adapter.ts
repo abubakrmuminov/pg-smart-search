@@ -39,6 +39,7 @@ async function applySessionSettings(client: PoolClient, wanted?: Record<string, 
 
 /** Connection-level defaults shared by the primary pool and the cancellation pool. */
 interface PgAdapterConnectionConfig {
+    connectionString?: string;
     host?: string;
     port?: number;
     user?: string;
@@ -65,25 +66,23 @@ export class PgAdapter implements DatabaseAdapter {
 
     constructor(connectionConfig?: PgAdapterConnectionConfig) {
         this.maxConnections = connectionConfig?.max || 20;
-        const finalConfig = {
-            host: connectionConfig?.host || process.env.PG_HOST || 'localhost',
-            port: connectionConfig?.port || Number(process.env.PG_PORT) || 5432,
-            user: connectionConfig?.user || process.env.PG_USER || 'postgres',
-            password: connectionConfig?.password || process.env.PG_PASSWORD || 'postgres',
-            database: connectionConfig?.database || process.env.PG_DATABASE || 'postgres',
+        const finalConfig: any = {
             application_name: 'pg-smart-search',
             statement_timeout: connectionConfig?.statementTimeoutMs ?? 30_000,
             connectionTimeoutMillis: connectionConfig?.connectionTimeoutMs ?? 10_000,
             idleTimeoutMillis: connectionConfig?.idleTimeoutMs ?? 30_000,
-            // (#D1) Set the most permissive word_similarity threshold once, as a libpq
-            // startup option -- applied to every new connection with zero extra round
-            // trips, unlike the old per-query `SET LOCAL` inside a dedicated transaction.
-            // AdvancedStrategy/fuzzySearch enforce the real per-query dynamic threshold
-            // themselves via a bind-parameter re-check; this GUC only needs to stay wide
-            // enough that the `<%` operator's index pre-filter never excludes candidates
-            // a stricter dynamic threshold would otherwise want to see.
             options: `-c pg_trgm.word_similarity_threshold=${ThresholdCalculator.MIN_THRESHOLD} -c pg_trgm.similarity_threshold=0.2`,
         };
+
+        if (connectionConfig?.connectionString) {
+            finalConfig.connectionString = connectionConfig.connectionString;
+        } else {
+            finalConfig.host = connectionConfig?.host || process.env.PG_HOST || 'localhost';
+            finalConfig.port = connectionConfig?.port || Number(process.env.PG_PORT) || 5432;
+            finalConfig.user = connectionConfig?.user || process.env.PG_USER || 'postgres';
+            finalConfig.password = connectionConfig?.password || process.env.PG_PASSWORD || 'postgres';
+            finalConfig.database = connectionConfig?.database || process.env.PG_DATABASE || 'postgres';
+        }
 
         this.pool = new Pool({
             ...finalConfig,

@@ -1,180 +1,313 @@
 #!/usr/bin/env node
-import pc from 'picocolors';
-import path from 'path';
 import fs from 'fs/promises';
-import { TrigramSearchEngine } from '../engines/trigram-engine';
-import { DatabaseAdapter } from '../adapters/base-adapter';
-import { MemoryCacheProvider } from '../providers/cache-provider';
+import path from 'path';
+import pc from 'picocolors';
+import { performance } from 'perf_hooks';
+import { TrigramSearchEngine, SearchTier } from '../engines/trigram-engine';
 import { PgAdapter } from '../adapters/pg-adapter';
 import { SqlSanitizer } from '../core/sql-sanitizer';
+import {
+    CliCommonOptions,
+    createDbPool,
+    listPublicTables,
+    listTextColumns,
+    getTableRowCount,
+    printBanner,
+} from './cli-utils';
 
-// Statistical helper to calculate exact percentiles with linear interpolation
-function getPercentile(sortedArray: number[], percentile: number): number {
-    if (sortedArray.length === 0) return 0;
-    const index = (percentile / 100) * (sortedArray.length - 1);
-    const lower = Math.floor(index);
-    const upper = Math.ceil(index);
-    const weight = index - lower;
-    return sortedArray[lower] * (1 - weight) + sortedArray[upper] * weight;
+export interface BenchRunResult {
+    concurrency: number;
+    throughput: number;
+    avg: number;
+    p50: number;
+    p95: number;
+    p99: number;
+    totalSearches: number;
+    elapsedSeconds: number;
+    pathBreakdown: Record<string, number>;
 }
 
-// Concurrent execution pool
-async function runConcurrentBench(
-    engine: TrigramSearchEngine,
-    queries: string[],
-    concurrency: number,
-    iterations: number,
-    skipTotalCount = true
-): Promise<{ latencies: number[]; elapsed: number }> {
-    const latencies: number[] = [];
-    const t0 = performance.now();
-    
-    let launched = 0;
-    
-    const runWorker = async () => {
-        while (launched < iterations) {
-            const index = launched++;
-            const query = queries[index % queries.length];
-            const start = performance.now();
-            await engine.search({ query, limit: 20, skipTotalCount });
-            const end = performance.now();
-            latencies.push(end - start);
-        }
-    };
-    
-    const workers: Promise<void>[] = [];
-    const numWorkers = Math.min(concurrency, iterations);
-    for (let w = 0; w < numWorkers; w++) {
-        workers.push(runWorker());
-    }
-    
-    await Promise.all(workers);
-    const elapsed = performance.now() - t0;
-    return { latencies, elapsed };
+export interface BenchSuiteResult {
+    table: string;
+    datasetSize: number;
+    runs: BenchRunResult[];
 }
 
-async function runProfessionalBench() {
-    console.log(pc.bold(pc.cyan('\n📊 pg-smart-search Real-World CLI Benchmark (v2)\n')));
-    
-    // Attempt to load search-config.js from the current directory
-    let config: any = null;
-    const configPath = path.resolve(process.cwd(), 'search-config.js');
-    
+/**
+ * Calculates exact percentiles using linear interpolation
+ */
+function getPercentile(sorted: number[], p: number): number {
+    if (sorted.length === 0) return 0;
+    const idx = (p / 100) * (sorted.length - 1);
+    const low = Math.floor(idx);
+    const high = Math.ceil(idx);
+    const weight = idx - low;
+    return sorted[low] * (1 - weight) + sorted[high] * weight;
+}
+
+/**
+ * Introduces a realistic 1-character typo into a word
+ */
+function makeTypo(word: string): string {
+    if (word.length <= 3) return word + 'z';
+    const pos = Math.floor(word.length / 2);
+    const alphabet = 'abcdefghijklmnopqrstuvwxyz';
+    const char = alphabet[Math.floor(Math.random() * alphabet.length)];
+    return word.slice(0, pos) + char + word.slice(pos + 1);
+}
+
+/**
+ * Generates realistic 4-category benchmark workload from real user table
+ */
+async function generateWorkload(
+    pool: any,
+    table: string,
+    column: string
+): Promise<{ queries: Array<{ text: string; category: string }>; wordCount: number }> {
+    const cleanTable = table.replace(/[^a-zA-Z0-9_]/g, '');
+    const wordsTable = `${cleanTable}_words`;
+
+    let sampleWords: string[] = [];
+
+    // Attempt 1: Fetch from words dictionary table if available
     try {
-        await fs.access(configPath);
-        config = require(configPath);
-        console.log(pc.green(`✅ Loaded configuration from search-config.js for table: "${config.tableName}"`));
-    } catch (err) {
-        console.log(pc.yellow(`⚠️  No search-config.js found in the current directory. Falling back to default bench table: "documents"`));
-        config = {
-            tableName: 'documents',
-            searchColumns: ['text'],
-            ftsColumn: 'search_vector'
-        };
+        const wordsRes = await pool.query(`
+            SELECT word FROM ${SqlSanitizer.quoteIdentifier(wordsTable)}
+            WHERE length(word) >= 4 AND ndoc >= 2
+            ORDER BY ndoc DESC
+            LIMIT 200;
+        `);
+        sampleWords = wordsRes.rows.map((r: any) => r.word);
+    } catch {}
+
+    // Attempt 2: Sample directly from table column
+    if (sampleWords.length < 10) {
+        const qTable = SqlSanitizer.quoteIdentifier(table);
+        const qCol = SqlSanitizer.quoteIdentifier(column);
+        const textRes = await pool.query(`
+            SELECT ${qCol} as txt FROM ${qTable}
+            WHERE ${qCol} IS NOT NULL AND length(${qCol}) > 10
+            LIMIT 100;
+        `);
+        for (const r of textRes.rows) {
+            const tokens = String(r.txt || '').split(/\s+/).map(w => w.replace(/[^\w]/g, '').toLowerCase()).filter(w => w.length >= 4);
+            sampleWords.push(...tokens);
+            if (sampleWords.length >= 200) break;
+        }
     }
+
+    if (sampleWords.length === 0) {
+        sampleWords = ['database', 'search', 'engine', 'performance', 'query', 'postgres', 'trigram', 'vector'];
+    }
+
+    const queries: Array<{ text: string; category: string }> = [];
+
+    // 1. Exact matches (40%)
+    const exactSlice = sampleWords.slice(0, 40);
+    for (const w of exactSlice) {
+        queries.push({ text: w, category: 'exact' });
+    }
+
+    // 2. Typos with 1-edit distance (25%)
+    const typoSlice = sampleWords.slice(40, 65);
+    for (const w of typoSlice) {
+        queries.push({ text: makeTypo(w), category: 'typo' });
+    }
+
+    // 3. Substrings (20%)
+    const subSlice = sampleWords.slice(65, 85);
+    for (const w of subSlice) {
+        queries.push({ text: w.slice(0, Math.min(w.length, 4)), category: 'substring' });
+    }
+
+    // 4. Misses (15%)
+    for (let i = 0; i < 15; i++) {
+        queries.push({ text: `nonexistenttoken${i}xyz`, category: 'miss' });
+    }
+
+    // Shuffle queries
+    for (let i = queries.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [queries[i], queries[j]] = [queries[j], queries[i]];
+    }
+
+    return { queries, wordCount: sampleWords.length };
+}
+
+/**
+ * Runs the benchmark suite on the user's database
+ */
+export async function runBenchmark(options: CliCommonOptions): Promise<BenchSuiteResult> {
+    printBanner('Real-World Database Benchmark Suite');
+
+    const pool = createDbPool(options);
+
+    let table = options.table;
+    if (!table) {
+        const tables = await listPublicTables(pool);
+        if (tables.length === 0) throw new Error('No public tables found.');
+        table = tables[0];
+        console.log(pc.yellow(`[Auto] Target table: "${table}"`));
+    }
+
+    let columns = options.columns;
+    if (!columns || columns.length === 0) {
+        columns = await listTextColumns(pool, table);
+        if (columns.length === 0) throw new Error(`Table "${table}" has no text columns.`);
+    }
+
+    const rowCount = await getTableRowCount(pool, table);
+    console.log(pc.dim(`   Dataset: ~${rowCount.toLocaleString()} rows in "${table}" | Search columns: ${columns.join(', ')}\n`));
+
+    // Generate real-world workload
+    console.log(pc.dim('   Extracting representative query dictionary...'));
+    const { queries } = await generateWorkload(pool, table, columns[0]);
+    console.log(pc.green(`   ✓ Generated ${queries.length} realistic queries across 4 categories (exact, typo, substring, miss)\n`));
+
+    const concurrencyLevels = options.concurrency || [1, 8, 32];
+    const durationSec = options.duration || 5;
+
+    const cleanTable = table.replace(/[^a-zA-Z0-9_]/g, '');
 
     const adapter = new PgAdapter({
-        max: 40,
-        statementTimeoutMs: 10000,
-        connectionTimeoutMs: 5000
+        connectionString: options.url || process.env.DATABASE_URL,
+        host: options.host,
+        port: options.port,
+        user: options.user,
+        password: options.password,
+        database: options.database,
+        max: 80,
+        statementTimeoutMs: 15000,
     });
 
+    const engine = new TrigramSearchEngine(adapter, {
+        tableName: table,
+        searchColumns: columns,
+        ftsColumn: 'search_vector',
+        dictionary: {
+            table: `${cleanTable}_words`,
+            deletesTable: `${cleanTable}_words_deletes`,
+            lexemeTable: `${cleanTable}_lexemes`,
+        },
+        tier: options.tier ? SearchTier[options.tier] : SearchTier.STANDARD,
+    });
+
+    const runs: BenchRunResult[] = [];
+
     try {
-        // Test database connection
-        const countRes = await adapter.query<any>(`SELECT COUNT(*) as count FROM ${SqlSanitizer.quoteIdentifier(config.tableName)}`, []);
-        const rowCount = Number(countRes[0]?.count || 0);
-        console.log(pc.green(`✅ Connected to database. Target table "${config.tableName}" contains ${rowCount.toLocaleString()} rows.`));
-        
-        if (rowCount === 0) {
-            console.log(pc.red(`❌ Target table "${config.tableName}" is empty. Run seed/migration scripts first.`));
-            await adapter.end();
-            process.exit(1);
+        // Warm up database cache with a few queries
+        console.log(pc.dim('   Warming buffer pool...'));
+        for (let i = 0; i < Math.min(queries.length, 10); i++) {
+            await engine.search({ query: queries[i].text, limit: 20, skipTotalCount: true }).catch(() => {});
         }
 
-        // Generate query dictionary from the table
-        console.log(pc.dim('   Extracting search terms from target table...'));
-        const searchCol = config.searchColumns[0];
-        const rows = await adapter.query<any>(`
-            SELECT ${SqlSanitizer.quoteIdentifier(searchCol)} as text 
-            FROM ${SqlSanitizer.quoteIdentifier(config.tableName)} 
-            WHERE ${SqlSanitizer.quoteIdentifier(searchCol)} IS NOT NULL 
-            LIMIT 500
-        `, []);
-        
-        const queries: string[] = [];
-        for (const row of rows) {
-            if (!row.text) continue;
-            const words = row.text.split(/\s+/).map((w: string) => w.replace(/[^\wа-яА-ЯёЁ]/g, '')).filter((w: string) => w.length >= 3);
-            if (words.length > 0) {
-                queries.push(words[Math.floor(Math.random() * words.length)]);
+        console.log(pc.bold(pc.white('\nExecuting Multi-Concurrency Benchmark Passes:')));
+        console.log(pc.dim('-----------------------------------------------------------------------------'));
+
+        for (const c of concurrencyLevels) {
+            process.stdout.write(pc.yellow(`Running C=${c} benchmark (${durationSec}s continuous workload)... `));
+
+            const latencies: number[] = [];
+            const pathCounts: Record<string, number> = {};
+
+            let stop = false;
+            let counter = 0;
+            const t0 = performance.now();
+
+            const timer = setTimeout(() => {
+                stop = true;
+            }, durationSec * 1000);
+
+            const worker = async () => {
+                while (!stop) {
+                    const qObj = queries[counter++ % queries.length];
+                    const start = performance.now();
+                    try {
+                        const res = await engine.search({ query: qObj.text, limit: 20, skipTotalCount: true });
+                        const p = (res.metadata as any)?.path || 'other';
+                        pathCounts[p] = (pathCounts[p] || 0) + 1;
+                    } catch {
+                        pathCounts['error'] = (pathCounts['error'] || 0) + 1;
+                    }
+                    const end = performance.now();
+                    latencies.push(end - start);
+                }
+            };
+
+            const workers: Promise<void>[] = [];
+            for (let w = 0; w < c; w++) {
+                workers.push(worker());
             }
-            if (queries.length >= 100) break;
+
+            await Promise.all(workers);
+            clearTimeout(timer);
+
+            const elapsedSec = (performance.now() - t0) / 1000;
+            latencies.sort((a, b) => a - b);
+
+            const throughput = Math.round(latencies.length / elapsedSec);
+            const avg = latencies.reduce((sum, v) => sum + v, 0) / latencies.length;
+            const p50 = getPercentile(latencies, 50);
+            const p95 = getPercentile(latencies, 95);
+            const p99 = getPercentile(latencies, 99);
+
+            const runResult: BenchRunResult = {
+                concurrency: c,
+                throughput,
+                avg: parseFloat(avg.toFixed(2)),
+                p50: parseFloat(p50.toFixed(2)),
+                p95: parseFloat(p95.toFixed(2)),
+                p99: parseFloat(p99.toFixed(2)),
+                totalSearches: latencies.length,
+                elapsedSeconds: parseFloat(elapsedSec.toFixed(2)),
+                pathBreakdown: pathCounts,
+            };
+
+            runs.push(runResult);
+            console.log(pc.green(`✓ Completed: ${pc.bold(throughput + ' RPS')} (p50: ${p50.toFixed(2)}ms, p95: ${p95.toFixed(2)}ms)`));
         }
 
-        // Fallbacks if table was small or empty of text
-        if (queries.length < 5) {
-            queries.push('AI', 'PostgreSQL', 'Search', 'Future', 'Tech');
+        // Print Summary Table
+        console.log(pc.dim('-----------------------------------------------------------------------------\n'));
+        console.log(pc.bold(pc.white(`📊 Benchmark Results Summary for "${table}":\n`)));
+        console.log('| Concurrency | Throughput | Avg Latency | p50 | p95 | p99 | Total Searches |');
+        console.log('|:---:|:---:|:---:|:---:|:---:|:---:|:---:|');
+        for (const r of runs) {
+            console.log(`| **C=${r.concurrency}** | **${r.throughput.toLocaleString()} RPS** | ${r.avg.toFixed(2)} ms | ${r.p50.toFixed(2)} ms | ${r.p95.toFixed(2)} ms | ${r.p99.toFixed(2)} ms | ${r.totalSearches.toLocaleString()} |`);
         }
 
-        console.log(pc.green(`✅ Generated dictionary of ${queries.length} search queries.`));
-        
-        const cache = new MemoryCacheProvider({ maxEntries: 1000 });
-        
-        const coldEngine = new TrigramSearchEngine(adapter, config);
-        const hotEngine = new TrigramSearchEngine(adapter, {
-            ...config,
-            cacheProvider: cache
-        });
-
-        const concurrency = 8;
-        const iterations = 100;
-        
-        console.log(pc.yellow(`\nPhase 1: Measuring Pure Cold Strike (No Cache, Concurrency ${concurrency})...`));
-        await adapter.execute('DISCARD ALL;', []);
-        const coldRes = await runConcurrentBench(coldEngine, queries, concurrency, iterations);
-        
-        console.log(pc.yellow(`Phase 2: Measuring Elite Throughput (Cached, Concurrency ${concurrency})...`));
-        for (const q of queries) {
-            await hotEngine.search({ query: q, limit: 20, skipTotalCount: true });
+        // Print Path Distribution
+        console.log(pc.bold(pc.cyan('\n🛣️  Search Routing Paths Distribution:')));
+        const combinedPaths: Record<string, number> = {};
+        for (const r of runs) {
+            for (const [k, v] of Object.entries(r.pathBreakdown)) {
+                combinedPaths[k] = (combinedPaths[k] || 0) + v;
+            }
         }
-        const hotRes = await runConcurrentBench(hotEngine, queries, concurrency, iterations);
-        
-        const coldLatencies = coldRes.latencies.sort((a, b) => a - b);
-        const hotLatencies = hotRes.latencies.sort((a, b) => a - b);
+        const totalQueries = Object.values(combinedPaths).reduce((a, b) => a + b, 0);
+        for (const [pName, count] of Object.entries(combinedPaths)) {
+            const pct = ((count / totalQueries) * 100).toFixed(1);
+            console.log(`  - \`${pName}\`: ${pc.bold(count.toLocaleString())} queries (${pct}%)`);
+        }
+        console.log('');
 
-        const coldAvg = coldLatencies.reduce((a, b) => a + b, 0) / coldLatencies.length;
-        const coldP50 = getPercentile(coldLatencies, 50);
-        const coldP95 = getPercentile(coldLatencies, 95);
-        const coldP99 = getPercentile(coldLatencies, 99);
-        const coldThroughput = Math.round((coldLatencies.length / (coldRes.elapsed / 1000)));
+        return {
+            table,
+            datasetSize: rowCount,
+            runs,
+        };
 
-        const hotAvg = hotLatencies.reduce((a, b) => a + b, 0) / hotLatencies.length;
-        const hotP50 = getPercentile(hotLatencies, 50);
-        const hotP95 = getPercentile(hotLatencies, 95);
-        const hotP99 = getPercentile(hotLatencies, 99);
-        const hotThroughput = Math.round((hotLatencies.length / (hotRes.elapsed / 1000)));
-
-        console.log(pc.green('\n✅ Performance Report:'));
-        console.log(pc.dim('---------------------------------------------------------'));
-        console.log(`${pc.magenta('Elite Tier (Cached):')}       ${pc.bold(hotAvg.toFixed(3) + 'ms')} ${pc.dim(`(p50: ${hotP50.toFixed(3)}ms, p95: ${hotP95.toFixed(3)}ms)`)}`);
-        console.log(`${pc.cyan('Cold Strike (Parallel):')}    ${pc.bold(coldAvg.toFixed(1) + 'ms')} ${pc.dim(`(p50: ${coldP50.toFixed(1)}ms, p95: ${coldP95.toFixed(1)}ms)`)}`);
-        console.log(pc.dim('---------------------------------------------------------'));
-        console.log(`${pc.white('Max Throughput (Hot):')}      ${pc.bold(hotThroughput + ' req/sec')}`);
-        console.log(`${pc.white('Throughput (Cold):')}          ${pc.bold(coldThroughput + ' req/sec')}`);
-        console.log(`${pc.blue('Cache Hits (Total):')}         ${pc.bold(hotEngine.metrics.getSummary().cacheHits)}`);
-        console.log(pc.dim('---------------------------------------------------------'));
-        
-        console.log(pc.white('\n💡 Elite Analysis:'));
-        console.log(pc.dim('- Cold Strike latency represents raw DB + Parallel Orchestration overhead.'));
-        console.log(pc.dim('- Discarded prepared plans between phases to measure true database performance.'));
-
-    } catch (err: any) {
-        console.log(pc.red(`\n❌ Database connection failed: ${err.message}`));
-        console.log(pc.yellow('Make sure PostgreSQL is running and environment variables (PG_HOST, PG_DATABASE, etc.) are correctly set.'));
-        process.exit(1);
     } finally {
-        await adapter.end();
+        await adapter.end().catch(() => {});
+        await pool.end().catch(() => {});
     }
 }
 
-runProfessionalBench().catch(console.error);
+if (require.main === module) {
+    const { parseArgs } = require('./cli-utils');
+    const { options } = parseArgs(process.argv.slice(2));
+    runBenchmark(options).catch(err => {
+        console.error(pc.red(`\n❌ Benchmark failed: ${err.message}`));
+        process.exit(1);
+    });
+}

@@ -21,7 +21,7 @@ class TestPgAdapter implements DatabaseAdapter {
 }
 
 // Ensure this matches the docker-compose.test.yml
-const DATABASE_URL = process.env.DATABASE_URL || 'postgresql://test_user:test_password@localhost:5432/test_db';
+const DATABASE_URL = process.env.DATABASE_URL || 'postgresql://test_user:test_password@localhost:5434/test_db';
 
 describe('🚀 Integration: TrigramSearchEngine Live DB', () => {
     let pool: Pool;

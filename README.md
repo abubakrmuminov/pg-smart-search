@@ -127,12 +127,72 @@ const corrected = await engine.search({
 
 Create the full dictionary suite via CLI:
 ```bash
-npx pg-smart-search dict:create --table documents --column text --language english
+npx pg-smart-search dict:create --table documents --columns text --language english
 ```
-This automatically builds and indexes 3 tables:
+This automatically builds and indexes 3 tables with zero downtime:
 1. `documents_words`: Base word vocabulary with B-Tree and GIN trigram indexes for exact and distance-2 fallback lookups.
 2. `documents_words_deletes`: Precomputed delete-1 variants for SymSpell symmetric delete candidate retrieval ($p50 = 2.26\text{ ms}$).
-3. `documents_lexemes`: Stemmed lexeme document frequencies (`to_tsvector`) for accurate stem routing (fixes words like `strikes` where word frequency was low but lexeme frequency was high).
+3. `documents_lexemes`: Stemmed lexeme document frequencies (`to_tsvector`) with `ndoc_recent` window for accurate stem routing (fixes words like `strikes` where word frequency was low but lexeme frequency was high).
+
+## 🛠️ Unified CLI Toolkit (v3.0.0)
+
+`pg-smart-search` ships with an end-to-end, production-grade CLI suite for database inspection, zero-downtime dictionary lifecycle, schema diagnostics, and real-time query debugging:
+
+```bash
+npx pg-smart-search <command> [options]
+```
+
+### 1. `init` — Smart Setup Wizard (Interactive & Non-Interactive)
+Connects to your database, inspects `public` tables and text columns, suggests the optimal tier (`LITE`, `STANDARD`, `ADVANCED`), creates generated `search_vector` columns with column weighting, and sets up GIN indices:
+
+```bash
+# Interactive setup with schema auto-discovery
+npx pg-smart-search init
+
+# Non-interactive CI/CD migration with dry-run SQL generation
+npx pg-smart-search init --table articles --columns title,body --dry-run --output-sql migration.sql
+
+# Full migration + automatic dictionary tables build
+npx pg-smart-search init --table articles --columns title,body --language english --with-dict --yes
+```
+
+### 2. `dict:create` / `dict:refresh` — Zero-Downtime Dictionary Manager
+Builds or refreshes all 3 v3.0.0 dictionary tables (`*_words`, `*_words_deletes`, `*_lexemes`) with staging tables and an atomic `RENAME` transaction protected by `lock_timeout`:
+
+```bash
+# Rebuild dictionary and compute recent statistics over the latest 50,000 rows
+npx pg-smart-search dict:create --table articles --columns title,body --recent-window 50000
+
+# Zero-downtime refresh for production cron jobs
+npx pg-smart-search dict:refresh --table articles --columns title,body --language english --yes
+```
+
+### 3. `doctor` — Schema & Health Audit
+Performs a deep diagnostic scan of your database schema, verifying extension installation, stored `tsvector` columns, `gin_trgm_ops` indices, companion dictionary tables, and recency window freshness:
+
+```bash
+npx pg-smart-search doctor --table articles
+```
+Outputs a clean checklist (`✅ OK` / `⚠️ WARN` / `❌ MISSING`) with copy-paste remediation commands.
+
+### 4. `query` — Interactive Search X-Ray & EXPLAIN
+Test search queries directly from your terminal to inspect routing decisions, SymSpell typo corrections, and PostgreSQL execution plans:
+
+```bash
+# Test exact search with execution timing and snippet previews
+npx pg-smart-search query "postgresql performance" --table articles
+
+# Test typo correction and inspect the EXPLAIN (ANALYZE, BUFFERS) plan
+npx pg-smart-search query "postgrse perfformance" --table articles --explain
+```
+
+### 5. `bench` — Real-World Database Benchmark
+Benchmarks your real PostgreSQL tables across multiple concurrency levels using queries generated from your actual data distribution (exact matches, 1-edit typos, substrings, and misses):
+
+```bash
+npx pg-smart-search bench --table articles --columns title --concurrency 1,8,32 --duration 10
+```
+Outputs throughput (`RPS`), latency percentiles (`p50 / p95 / p99`), and routing path distribution.
 
 ## 🔋 Advanced Features
 
